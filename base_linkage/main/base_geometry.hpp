@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <tuple>
 #include <cmath>
 #include <mutex>
 #include <optional>
@@ -82,14 +83,17 @@ inline constexpr Vec2 kF10{-393.5, 156.5};  ///< fork pin, CAD pose
 inline constexpr Vec2 kW0{-483.4, 106.1};   ///< wheel center, CAD pose
 inline constexpr Vec2 kP{-235.0, 155.7};    ///< lever (parallel link) pivot
 /// Lower / upper slider limits (deg from the CAD pose, + = wheel up).
-/// Upper: Jon's FWD-mode pose (+49.58) rounded up; the 3D clearance check guards the 5-bar.
+/// Upper: +44.0 (Rev M, 2026-12-02): at the old +49.58 FWD pose the corner hit itself near the top
+/// of its travel (the mirror of the bottom contact; the front corners stalled at the torque limit).
+/// Ken (CAD): 5 mm less wheel lift clears. Lift is ~1 mm/deg there: 63.5 mm at +49.58, 58.1 mm
+/// at +44.0. The 3D clearance check still guards the 5-bar.
 /// Lowest corner pose: s -154.70 is where the Linkage Drive Link and the Swing Arm Linkage Front
 /// Plate meet (tangent in Jon's CAD, 2026-12-01; was -165, swing plate on the lever). The usable
 /// minimum keeps a 3 deg guard on top of it.
 inline constexpr double kAbsMinS = -154.70;
 inline constexpr double kMinGuardDeg = 3.0;
 inline constexpr double kMinS = kAbsMinS + kMinGuardDeg;  // -151.70
-inline constexpr double kMaxS = 50.0; ///< Jon's FWD-mode CAD pose is s +49.58 (2026-12-01; was +33)
+inline constexpr double kMaxS = 44.0; ///< Rev M (was +50, Jon's CAD FWD pose +49.58; before that +33)
 
 /// The drive link's outline at the CAD pose (canonical frame), from the STEP.
 inline constexpr std::array<Vec2, 30> kLinkPoly{{
@@ -353,6 +357,11 @@ struct SidePose {
   double a1{0}, a2{0};
   double rear_s{0};
   bool right{false}; ///< right side (its 5-bar is the left one turned 180 deg: other parts face the corners)
+  /// Corner travel this check uses. The travel itself unless a corner was found outside it (after a
+  /// limit change, a stall, a push): then its RECOVERY bound (Rev N), its own reading +0.5 deg,
+  /// tightening as it comes back, so it may move back in but never further out (BaseController).
+  double front_lo{corner::kMinS}, front_hi{corner::kMaxS};
+  double rear_lo{corner::kMinS}, rear_hi{corner::kMaxS};
 };
 
 /// Corner calibration grace: the corners are set up by hand to about +-3 deg, so the
@@ -383,9 +392,9 @@ inline std::optional<clearance::Gap> corner_to_mid_gap_with_grace(double s, doub
 /// on the measured s).
 inline std::optional<std::string_view> check_side(const SidePose &p, double grace = kCornerGraceDeg,
                                                   double slack_deg = 0.0, double slack_mm = 0.0) {
-  for (const double s : {p.front_s, p.rear_s}) {
-    if (!(s >= corner::kMinS - slack_deg && s <= corner::kMaxS + slack_deg))
-      return "corner outside its travel (-151.7 .. +50 deg)";
+  for (const auto &[s, lo, hi] : {std::tuple{p.front_s, p.front_lo, p.front_hi}, std::tuple{p.rear_s, p.rear_lo, p.rear_hi}}) {
+    if (!(s >= lo - slack_deg && s <= hi + slack_deg))
+      return "corner outside its travel (-151.7 .. +44 deg)";
     if (!corner::solve(s))
       return "corner 4-bar cannot assemble";
   }
@@ -428,8 +437,8 @@ inline std::optional<std::string_view> check_command(const SidePose &end, Moving
   if (!strict)
     return std::nullopt;
   SidePose clamped = end;
-  if (!mv.front) clamped.front_s = std::clamp(clamped.front_s, corner::kMinS, corner::kMaxS);
-  if (!mv.rear) clamped.rear_s = std::clamp(clamped.rear_s, corner::kMinS, corner::kMaxS);
+  if (!mv.front) clamped.front_s = std::clamp(clamped.front_s, end.front_lo, end.front_hi);
+  if (!mv.rear) clamped.rear_s = std::clamp(clamped.rear_s, end.rear_lo, end.rear_hi);
   if (!mv.mid) {
     clamped.a1 = std::clamp(clamped.a1, mid::kA1Min, mid::kA1Max);
     clamped.a2 = std::clamp(clamped.a2, mid::kA2Min, mid::kA2Max);

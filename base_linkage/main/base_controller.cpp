@@ -442,6 +442,26 @@ std::array<std::optional<double>, kMotorCount> BaseController::read_models() {
     const auto raw = read_raw(i);
     if (raw)
       out[i] = model_from_raw(i, *raw, cal_);
+    // corner recovery bounds (Rev N): outside the travel -> its own reading is its bound, tightening
+    if (kMotors[i].role != Role::Corner || !out[i])
+      continue;
+    const double s = *out[i];
+    if (s > corner::kMaxS) {
+      const double b = s + kRecoverMarginDeg;
+      if (!recovering_hi_[i]) logger_.warn("{}: s {:.2f} is above the travel (+{:.0f}): it may only move back down", kMotors[i].name, s, corner::kMaxS);
+      recover_hi_[i] = recovering_hi_[i] ? std::min(recover_hi_[i], b) : b;
+      recovering_hi_[i] = true;
+    } else {
+      recovering_hi_[i] = false;
+    }
+    if (s < corner::kMinS) {
+      const double b = s - kRecoverMarginDeg;
+      if (!recovering_lo_[i]) logger_.warn("{}: s {:.2f} is below the travel ({:.1f}): it may only move back up", kMotors[i].name, s, corner::kMinS);
+      recover_lo_[i] = recovering_lo_[i] ? std::max(recover_lo_[i], b) : b;
+      recovering_lo_[i] = true;
+    } else {
+      recovering_lo_[i] = false;
+    }
   }
   return out;
 }
@@ -456,8 +476,16 @@ BaseController::side_pose_from(Side side,
     const auto &m = kMotors[i];
     if (m.side != side || !model[i])
       continue;
-    if (m.role == Role::Corner && !m.rear) { p.front_s = *model[i]; have[0] = true; }
-    if (m.role == Role::Corner && m.rear) { p.rear_s = *model[i]; have[3] = true; }
+    if (m.role == Role::Corner && !m.rear) {
+      p.front_s = *model[i]; have[0] = true;
+      if (recovering_lo_[i]) p.front_lo = recover_lo_[i];
+      if (recovering_hi_[i]) p.front_hi = recover_hi_[i];
+    }
+    if (m.role == Role::Corner && m.rear) {
+      p.rear_s = *model[i]; have[3] = true;
+      if (recovering_lo_[i]) p.rear_lo = recover_lo_[i];
+      if (recovering_hi_[i]) p.rear_hi = recover_hi_[i];
+    }
     if (m.role == Role::MidFront) { p.a1 = *model[i]; have[1] = true; }
     if (m.role == Role::MidRear) { p.a2 = *model[i]; have[2] = true; }
   }
@@ -519,7 +547,10 @@ State BaseController::snapshot() {
       st.front_gap_mm = static_cast<float>(g->mm);
     if (const auto g = corner_to_mid_gap_with_grace(pose->rear_s, pose->a1, pose->a2, true, pose->right, kCornerGraceDeg))
       st.rear_gap_mm = static_cast<float>(g->mm);
-    const auto why = check_side(*pose);
+    SidePose strict = *pose; // the real travel: the error shows until a recovering corner is back
+    strict.front_lo = strict.rear_lo = corner::kMinS;
+    strict.front_hi = strict.rear_hi = corner::kMaxS;
+    const auto why = check_side(strict);
     st.allowed = !why;
     if (why)
       st.reason = std::string(*why);
@@ -763,6 +794,10 @@ BaseController::Result BaseController::move_corner(uint8_t corner_index, float s
   if (!pose) {
     why = "the rest of this side is not calibrated / not answering";
     return Result::NotCalibrated;
+  }
+  if (s < corner::kMinS || s > corner::kMaxS) { // a recovering corner may move back, but must end inside
+    why = "corner outside its travel: the target must be within -151.7 .. +44 deg";
+    return Result::OutOfLimits;
   }
   double &cur = kMotors[i].rear ? pose->rear_s : pose->front_s;
   const double delta = s - cur;  // no per-command step limit (removed 2026-12-01): the watchdog

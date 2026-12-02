@@ -70,6 +70,8 @@ public:
   std::string command(double x, double y, double twist, Source source);
   /// Zero and hold (STOPPED). Safe from any context.
   void stop(const char *why);
+  /// Every wheel off (shaft free) and the mode off, the reason kept for snapshot().last_stop.
+  void off(const char *why);
   /// Fraction of the caps (joystick profile LOW / NORMAL / HIGH).
   void set_profile_scale(double s);
   /// Call at ~20 Hz: timeouts, pose re-check, wheel set-points.
@@ -88,12 +90,14 @@ public:
   Snapshot snapshot() const;
   drive::Mode mode() const { std::lock_guard l(mutex_); return mode_; }
   State state() const { std::lock_guard l(mutex_); return state_; }
+  /// false while the brakes are latched (no mode can be switched on)
+  bool allowed() const { return !config_.allowed || config_.allowed(); }
 
   static std::string why_not(drive::Mode m, const LinkagePose &p);
 
 private:
   void apply_unlocked(bool zero);
-  void off_unlocked();
+  void off_unlocked(const std::string &why);
   Config config_;
   mutable std::mutex mutex_;
   drive::Mode mode_{drive::Mode::Off};

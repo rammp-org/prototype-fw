@@ -77,11 +77,12 @@ int main() {
   for (const bool right : {false, true}) {
     const std::string sd = right ? "right" : "left";
     const auto f = ik(-100.0, 118.85), h = ik(0.0, 144.0), c = ik(0.0, 118.8);
-    check(!check_side({49.58, f[0], f[1], 0.0, right}), sd + ": Jon's FWD mode allowed (axle 2 mm over centre)");
+    check(!check_side({44.0, f[0], f[1], 0.0, right}), sd + ": FWD mode (Rev M, front corners +44) allowed (axle 2 mm over centre)");
+    check(check_side({49.58, f[0], f[1], 0.0, right}).has_value(), sd + ": Jon's CAD FWD pose +49.58 now refused (corner hits itself, Rev M)");
     check(!check_side({0.0, h[0], h[1], 0.0, right}), sd + ": Jon's HOLONOMIC pose allowed");
     check(!check_side({0.0, c[0], c[1], 0.0, right}), sd + ": CAD pose allowed");
     check(!check_side({0.0, f[0], f[1], 0.0, right}), sd + ": middle forward first, corners down: allowed");
-    check(check_side({51.0, c[0], c[1], 0.0, right}).has_value(), sd + ": corner past +50 refused");
+    check(check_side({45.0, c[0], c[1], 0.0, right}).has_value(), sd + ": corner past +44 refused");
     check(check_side({0.0, 280.0, c[1], 0.0, right}).has_value(), sd + ": front crank outside 90..270 refused");
   }
   {

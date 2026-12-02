@@ -31,15 +31,18 @@ console). Geometry, calibration and limits: `Geometry.md`.
   - Sources: the console **Drive** page (pad, keys WASD / arrows + Q/E) or the joystick HMI.
     CLI `drive <off|holo|fwd|auto>` (auto picks the mode the pose allows), `dstat`.
 - **Joystick HMI** (`main/joystick_logic.hpp`, `main/joystick_link.*`): RTPS over the board's
-  Ethernet (PoE module to the HMI, as on PEAR). The board is the DHCP server, 192.168.4.1/24
+  Ethernet (PoE switch to the HMI, as on PEAR). The board is the DHCP server, 192.168.4.1/24
   (menuconfig `BASE_DHCP_MODE` to make it a client). Subscribes `XYTwist` and `DriveCommand`,
   publishes `MibStatus` every 500 ms. ENABLE takes the mode the pose allows (or shows ERROR
   with the reason on the HMI); the stick is ignored until it is centred once after ENABLE;
-  DISABLE stops. Topic names from the `rammp-rtps` submodule (`rammp/joystick/xy_twist`,
-  `rammp/joystick/drive_command`, `rammp/mib/status`); MibStatus is sent **without** the PEAR
-  fields the submodule's branch adds (`feat/pear-base-spec-rows`), so it matches the HMIs in use
-  (checked byte for byte against rammp-rtps c7db102). pace-hmi-fw **main** uses ROS 2 names
-  (`rt/...`) and will not match this board until the two share one spec revision.
+  DISABLE stops; AUTONOMOUS, SHARED and push assist are refused with the reason.
+  - **Spec:** rammp-rtps **main** at `eee8b44`, the commit pace-hmi-fw main pins (ROS 2 wire
+    names `rt/rammp/joystick/xy_twist`, `rt/rammp/drive_command`, `rt/rammp/mib/status`), from
+    this project's own submodule `external/rammp-rtps-main`. PEAR keeps `external/rammp-rtps`
+    on its branch. **Flash the HMI from pace-hmi-fw main** (or any build at the same
+    rammp-rtps commit); an older HMI (v4.0.0-alpha, old topic names) will not find this board.
+  - One source drives at a time: while the joystick drives, the console's pad is idle and its
+    commands are refused (switch a mode on in the console to take over), and the reverse.
 
 ## Safety
 
@@ -83,7 +86,9 @@ console). Geometry, calibration and limits: `Geometry.md`.
   bus-off), as in STEM_V3. The build line ends with the ELF hash, which changes with every
   different build, so the console shows whether a flash took.
 - The corner-to-5-bar clearance comes from Jon's 3D CAD, sliced per part (Geometry.md §6);
-  minimum 2 mm. Corner upper limit +50°.
+  minimum 2 mm. Corner upper limit +44° (Geometry.md Rev M: the corner hits itself near +49.6).
+  A corner found outside its travel may still move back in (never further out; the move must end
+  inside), so Home always works; the error shows until it is back (Rev N).
 - **Driving**: a stopped stream holds zero after 0.5 s (no new command) and STOPs after 2 s
   (joystick or console lost); STOP, Engage brakes, Drives off and Wheels off all end the drive
   mode; any pose test failing while driving STOPs. Wheels a mode does not use are switched off
@@ -101,7 +106,7 @@ idf.py -p COM10 flash monitor
 
 **Delete `sdkconfig` before the first build after 2026-12-02** (Ethernet, PSRAM, RTPS, bigger
 stacks come from `sdkconfig.defaults`, which only applies to a fresh sdkconfig). Needs the
-`external/rammp-rtps` submodule (`git submodule update --init`). **Never
+`external/rammp-rtps-main` submodule (`git submodule update --init external/rammp-rtps-main`). **Never
 `idf.py erase-flash`**: the middle zeros live in NVS. The partition table is unchanged,
 so NVS survives a normal flash.
 

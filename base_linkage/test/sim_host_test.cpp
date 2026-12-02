@@ -128,7 +128,7 @@ int main() {
     check(r.node(108).enabled(), "FL holding after the move");
     {
       const auto res = r.c->move_corner(0, 51.0f, why);
-      check(res == R::OutOfLimits, "FL +51 refused (past the +50 travel) (" + why + ")");
+      check(res == R::OutOfLimits, "FL +51 refused (past the +44 travel) (" + why + ")");
     }
     check(r.c->move_corner(0, 0.0f, why) == R::Ok, "FL to 0 accepted: no per-command step limit (31.5 deg)");
     r.run(10000ms);
@@ -249,6 +249,33 @@ int main() {
     r2.nvs[107] = -1;
     r2.c->initialize();
     check(r2.c->calibration().corner_sign[1] == -1, "saved direction loaded at boot");
+  }
+
+  std::printf("[corner above the travel: recovery]\n");
+  {
+    // FL parked at +49.6 (the old FWD pose) after the top limit moved to +44 (Rev M): it must be able
+    // to come back down, never go further up, and the side must still show as outside its travel
+    Rig r;
+    r.c->initialize();
+    r.c->release_brakes();
+    const auto fwd = *level::mid_ik({-100.0, 118.85});  // middles where FWD mode leaves them
+    check(r.c->move_mid(Side::Left, static_cast<float>(fwd[0]), static_cast<float>(fwd[1]), why) == R::Ok, "left 5-bar to the FWD position: " + why);
+    r.run(30000ms);
+    r.node(108).set_raw(-120.0 + (49.6 - 30.53));        // FL at s +49.6 (sign +1, reference raw -120 = s 30.53)
+    const auto st = r.c->snapshot();
+    check(!st.sides[0].allowed && st.sides[0].reason.find("travel") != std::string::npos,
+          "status still shows the left side outside its travel (" + st.sides[0].reason + ")");
+    check(r.c->move_corner(0, 47.0f, why) == R::OutOfLimits, "FL to +47 refused: a target must be inside the travel");
+    check(r.c->jog(108, 2.0f, why) == R::OutOfLimits, "FL jog further up refused: " + why);
+    check(r.c->move_corner(2, 1.0f, why) == R::Ok, "RL still moves with FL parked above: " + why);
+    r.run();
+    check(r.c->move_corner(0, 0.0f, why) == R::Ok, "FL back down to 0 accepted: " + why);
+    r.run(15000ms);
+    check(std::fabs(r.node(108).pos - (-120.0 - 30.53)) < 0.35, "FL arrived at s 0");
+    check(!logged("left the allowed region"), "no watchdog stop on the way back down");
+    const auto st2 = r.c->snapshot();
+    check(st2.sides[0].allowed, "left side allowed again (" + st2.sides[0].reason + ")");
+    check(r.c->move_corner(0, 46.0f, why) == R::OutOfLimits, "and the normal travel applies again (+46 refused)");
   }
 
   std::printf("[corner reference]\n");

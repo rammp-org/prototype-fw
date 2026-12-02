@@ -233,8 +233,8 @@ void BaseModule::handle_frame(const espp::stream_frame::Frame &frame, Transport 
     reply_bool(c.stop(), "a drive did not confirm the halt (see the device log)");
     break;
   case Msg::EngageBrakes:
-    if (config_.drive.set_mode)
-      config_.drive.set_mode(0);
+    if (config_.drive.off)
+      config_.drive.off("Engage brakes (console)");
     if (config_.wheels.off)
       config_.wheels.off();
     reply_bool(c.engage_brakes(), "a drive did not confirm - cut power if anything moves");
@@ -243,8 +243,8 @@ void BaseModule::handle_frame(const espp::stream_frame::Frame &frame, Transport 
     reply_bool(c.release_brakes(), "a motor could not be enabled under a confirmed torque limit; every brake engaged again");
     break;
   case Msg::DisableAll:
-    if (config_.drive.set_mode)
-      config_.drive.set_mode(0);
+    if (config_.drive.off)
+      config_.drive.off("Disable all (console)");
     if (config_.wheels.off)
       config_.wheels.off();
     reply_bool(c.disable_all(), "a drive did not confirm");
@@ -339,8 +339,8 @@ void BaseModule::handle_frame(const espp::stream_frame::Frame &frame, Transport 
     break;
   }
   case Msg::WheelsOff:
-    if (config_.drive.set_mode)
-      config_.drive.set_mode(0);
+    if (config_.drive.off)
+      config_.drive.off("Wheels off (console)");
     reply_bool(config_.wheels.off ? config_.wheels.off() : true, "a wheel drive did not confirm");
     break;
   case Msg::MoveLevel: {

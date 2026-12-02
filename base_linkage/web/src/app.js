@@ -68,7 +68,7 @@ function motionMatrix(m) {
 const C = G.corner;
 // firmware corner::kMinS / kMaxS: bottom = drive link meets the swing arm front plate at s -154.70
 // (Jon's CAD, tangent), plus a 3° guard
-const CORNER_ABS_MIN_S = -154.70, CORNER_MIN_S = CORNER_ABS_MIN_S + 3, CORNER_MAX_S = 50; // top: Jon's FWD-mode CAD pose +49.58 (Rev I)
+const CORNER_ABS_MIN_S = -154.70, CORNER_MIN_S = CORNER_ABS_MIN_S + 3, CORNER_MAX_S = 44; // top (Rev M): the corner hits itself near +49.6; Ken: 5 mm less lift clears
 const cR = {c: hyp(sub(C.C0, C.O)), l: hyp(sub(C.D0, C.C0)), r: hyp(sub(C.D0, C.A))};
 const th0 = ang(sub(C.C0, C.O)), ph0 = ang(sub(C.D0, C.A));
 const cBranch = Math.sign((C.D0[0] - C.A[0]) * (C.C0[1] - C.A[1]) - (C.D0[1] - C.A[1]) * (C.C0[0] - C.A[0]));
@@ -156,10 +156,13 @@ function cornerGap(cr, mr, rear, right, cap = 40) {
 // whole side: same rules and order as base::check_side(); null = allowed, else the reason
 // slack (deg, mm): the firmware's settle slack, for a live pose parked just past a limit
 const SLACK_DEG = 2, SLACK_MM = 1; // firmware kSettleSlackDeg / kSettleSlackMm
-function checkSide(fs, d1, d2, rs, slack = false, right = false) {
+// ext: {f: [lo, hi], r: [lo, hi]} recovery travel for a corner found outside its travel (Rev N,
+// as the firmware): it may move back in, never further out
+function checkSide(fs, d1, d2, rs, slack = false, right = false, ext = null) {
   const sd = slack ? SLACK_DEG : 0, sm = slack ? SLACK_MM : 0;
-  for (const s of [fs, rs]) {
-    if (!(s >= CORNER_MIN_S - sd && s <= CORNER_MAX_S + sd)) return 'corner outside its travel (−151.7 … +50°)';
+  for (const [s, b] of [[fs, ext && ext.f], [rs, ext && ext.r]]) {
+    const lo = b ? b[0] : CORNER_MIN_S, hi = b ? b[1] : CORNER_MAX_S;
+    if (!(s >= lo - sd && s <= hi + sd)) return 'corner outside its travel (−151.7 … +44°)';
     if (!cornerSolve(s)) return 'corner 4-bar cannot assemble';
   }
   const m = midSolve(d1, d2);
@@ -348,9 +351,20 @@ function shownPose() {
 const linkageKey = (tag) => tag.startsWith('corner:') ? tag.split(':')[1] : tag.startsWith('mid:') ? 'M' + tag.split(':')[1] : null;
 
 const targetStatus = {}, liveStatus = {};
-function sideStatus(pose, side, slack = false) {
+function sideStatus(pose, side, slack = false, rec = null) {
   const {front, rear} = cornersOf(side);
-  return checkSide(pose.corner[front.key], ...pose.mid[side], pose.corner[rear.key], slack, side === 'R');
+  const ext = rec ? {f: rec[front.key], r: rec[rear.key]} : null;
+  return checkSide(pose.corner[front.key], ...pose.mid[side], pose.corner[rear.key], slack, side === 'R', ext);
+}
+// Recovery travel (Rev N, as the firmware's): a corner found outside its travel may sit up to its own
+// reading + 0.5°, so a Go may bring it back; the Go must still end inside, and nothing may push it
+// further out. Per corner key: [lo, hi].
+const RECOVER_MARGIN = 0.5;
+function recoveryBounds(pose) {
+  const b = {};
+  for (const c of CORNERS) { const s = pose.corner[c.key];
+    b[c.key] = [s < CORNER_MIN_S ? s - RECOVER_MARGIN : CORNER_MIN_S, s > CORNER_MAX_S ? s + RECOVER_MARGIN : CORNER_MAX_S]; }
+  return b;
 }
 function update() {
   const shown = shownPose(), tRes = solvePose(target), sRes = solvePose(shown);
@@ -679,12 +693,12 @@ $('homeAll').addEventListener('click', () => homeTargets(['FL', 'FR', 'RL', 'RR'
 //   bottoms on the CAD ground, 78 mm below the plate), both middle axles straight up 25.2 mm
 //   (axle y 144.0: tires 23 mm off the ground), so only the 4 omni wheels touch.
 // FORWARD (…_FWD_MODE.STEP, the side Jon marked correct, both sides the same): front corners at
-//   s +49.58 (front wheels 63 mm up), rear corners at the CAD pose, both middle axles 100 mm
-//   forward on the ground (base level). Allowed since Rev I (3D CAD clearance, travel +50,
-//   over-centre up to 5 mm: the rear 5-bar link is nearly flat here).
+//   s +44.0 (front wheels 58 mm up; Jon's CAD had +49.58 / 63 mm, where the corner hits itself:
+//   Rev M, Ken: 5 mm less lift clears), rear corners at the CAD pose, both middle axles 100 mm
+//   forward on the ground (base level). Over-centre up to 5 mm: the rear 5-bar link is nearly flat.
 function presetPose(name) {
   if (name === 'holo') { const d = midIK(0, 144.0 - M.H0[1]); if (typeof d === 'string') return null; return {corner: {FL: 0, FR: 0, RL: 0, RR: 0}, mid: {L: [...d], R: [...d]}}; }
-  if (name === 'fwd') { const d = midIK(-100, 118.85 - M.H0[1]); if (typeof d === 'string') return null; return {corner: {FL: 49.58, FR: 49.58, RL: 0, RR: 0}, mid: {L: [...d], R: [...d]}}; }
+  if (name === 'fwd') { const d = midIK(-100, 118.85 - M.H0[1]); if (typeof d === 'string') return null; return {corner: {FL: 44, FR: 44, RL: 0, RR: 0}, mid: {L: [...d], R: [...d]}}; }
   return null;
 }
 for (const [id, name, label] of [['holoAll', 'holo', 'Holonomic'], ['fwdAll', 'fwd', 'Forward mode']]) {
@@ -907,8 +921,10 @@ function liveReady(k) {
 }
 // why the straight path from `from` to goal for these keys is refused, or null
 function pathProblem(from, keys, goal) {
-  const to = clonePose(from);
+  const to = clonePose(from), rec = recoveryBounds(from);
   for (const k of keys) setKey(to, k, goal);
+  // a corner the Go moves must END inside its travel (a recovering one may only come back in)
+  for (const k of keys) if (!isMidKey(k) && !(to.corner[k] >= CORNER_MIN_S && to.corner[k] <= CORNER_MAX_S)) return `${k} target outside its travel (−151.7 … +44°)`;
   let span = 0;
   for (const c of CORNERS) span = Math.max(span, Math.abs(to.corner[c.key] - from.corner[c.key]));
   for (const m of MIDS) for (const i of [0, 1]) span = Math.max(span, Math.abs(to.mid[m.key][i] - from.mid[m.key][i]));
@@ -916,20 +932,136 @@ function pathProblem(from, keys, goal) {
   // like the firmware: along the way within the settle slack (a part parked just past a limit
   // does not block); the targets themselves come from the sliders, which stay strictly inside
   for (let i = 0; i <= n; i++) { const p = lerpPose(from, to, i / n);
-    for (const side of ['L', 'R']) { const why = sideStatus(p, side, true); if (why) return `${side === 'L' ? 'left' : 'right'} side at ${(100 * i / n).toFixed(0)}% of the way: ${why}`; } }
+    for (const side of ['L', 'R']) { const why = sideStatus(p, side, true, rec); if (why) return `${side === 'L' ? 'left' : 'right'} side at ${(100 * i / n).toFixed(0)}% of the way: ${why}`; } }
   return null;
 }
-function goTo(keys, goalIn = null, next = null) {
+
+// ---- middle wheels lift and lower straight, not dragged (Jon, 2026-12-02; Geometry.md §8) ----
+// A straight crank move between a lifted and a grounded middle wheel at a different fore/aft
+// position (Holonomic <-> Forward) drags the wheel along the floor: 24 mm fore/aft while within
+// 1 mm of the ground. Instead the wheel leaves / meets the ground vertically, as high as the
+// over-centre limit allows at that fore/aft position (only ~3 mm at 100 mm forward), then rises
+// along that limit while it moves (0 mm fore/aft within 2 mm of the ground). Ordering keeps four
+// wheels down: wheels coming down move first, wheels going up after.
+const GROUND_BAND_MM = 3;    // a middle wheel bottom within this of the lowest corner wheel is on the ground
+const RAMP_STEP_MM = 10;     // fore/aft spacing of the ramp waypoints
+const RAMP_MARGIN_MM = 1;    // kept below the highest allowed axle at each waypoint
+const RAMP_MIN_DX_MM = 2;    // less fore/aft change than this: a plain move
+const RAMP_CLEAR_MM = 10;    // this far off the ground the wheel may go straight to its goal
+const RAMP_DIP_MM = 5;       // ... if that straight crank move keeps it at least this far up
+function cornerGround(pose) {   // y of the lowest corner wheel bottom (the floor)
+  let g = Infinity;
+  for (const c of CORNERS) { const r = cornerSolve(pose.corner[c.key]); if (!r) return null; g = Math.min(g, r.W[1] - CORNER_WHEEL_R); }
+  return g;
+}
+// crank waypoints (each [d1, d2]) taking middle k from `cur` to `goal` (both crank pairs), the
+// corners held as in `cur`; null when no ramp is needed; a string when one is needed but no
+// allowed ramp exists
+function midRamp(cur, goal, k) {
+  const a = midSolve(...cur.mid[k]), b = midSolve(...goal.mid[k]), g = cornerGround(cur);
+  if (!a.ok || !b.ok || g === null) return null;
+  const gy = g + M.wheelR, aDown = a.H[1] - gy <= GROUND_BAND_MM, bDown = b.H[1] - gy <= GROUND_BAND_MM;
+  if (aDown === bDown || Math.abs(b.H[0] - a.H[0]) < RAMP_MIN_DX_MM) return null;
+  const [G, U] = aDown ? [a.H, b.H] : [b.H, a.H];     // planned from the grounded end up
+  const rec = recoveryBounds(cur);                    // a corner still coming back into its travel
+  const okAt = (x, y) => { const d = midIK(x - M.H0[0], y - M.H0[1]); if (typeof d === 'string') return null;
+    const p = clonePose(cur); p.mid[k] = d; return sideStatus(p, k, false, rec) ? null : d; };
+  // highest allowed axle at fore/aft x, between the ground and the lifted height (bisection: the
+  // over-centre limit only tightens as the axle rises); pathProblem checks every leg afterwards
+  const yMax = (x) => {
+    if (okAt(x, U[1])) return U[1];
+    let lo = G[1], hi = U[1];
+    if (!okAt(x, lo)) return null;
+    for (let i = 0; i < 9; i++) { const m = (lo + hi) / 2; if (okAt(x, m)) lo = m; else hi = m; }
+    return lo;
+  };
+  const pts = [];
+  let x = G[0], y0 = yMax(x);
+  if (y0 === null || y0 - RAMP_MARGIN_MM - G[1] < 1) return `${k === 'L' ? 'left' : 'right'} middle cannot lift straight off the ground here (over-centre limit)`;
+  let y = Math.min(U[1], y0 - RAMP_MARGIN_MM); pts.push([x, y]);
+  const dir = Math.sign(U[0] - G[0]);
+  // a straight crank move from axle (x, y) to U: allowed all the way and the wheel well clear
+  const chordOk = (x0, y0) => {
+    const d0 = midIK(x0 - M.H0[0], y0 - M.H0[1]), d1 = midIK(U[0] - M.H0[0], U[1] - M.H0[1]);
+    if (typeof d0 === 'string' || typeof d1 === 'string') return false;
+    for (let i = 0; i <= 20; i++) {
+      const t = i / 20, d = [d0[0] + t * (d1[0] - d0[0]), d0[1] + t * (d1[1] - d0[1])], r = midSolve(...d);
+      if (!r.ok || r.H[1] - G[1] < RAMP_DIP_MM) return false;
+      const p = clonePose(cur); p.mid[k] = d; if (sideStatus(p, k, false, rec)) return false;
+    }
+    return true;
+  };
+  while (y < U[1] - 1e-6) {
+    if (y - G[1] >= RAMP_CLEAR_MM && chordOk(x, y)) break;   // clear of the floor: straight to the goal
+    x = Math.abs(U[0] - x) <= RAMP_STEP_MM ? U[0] : x + dir * RAMP_STEP_MM;
+    const ym = yMax(x); if (ym === null) return `${k === 'L' ? 'left' : 'right'} middle: no allowed ramp at ${(x - M.H0[0]).toFixed(0)} mm`;
+    y = Math.max(y, Math.min(U[1], ym - RAMP_MARGIN_MM)); pts.push([x, y]);
+    if (x === U[0] && y < U[1] - 1e-6) { y = U[1]; pts.push([x, y]); }
+  }
+  const last = pts[pts.length - 1];
+  if (Math.abs(last[0] - U[0]) > 1e-6 || Math.abs(last[1] - U[1]) > 1e-6) pts.push([U[0], U[1]]);   // then across at full height
+  // fewer stops (each waypoint is a stop): from the top of the straight lift, skip ramp points the
+  // wheel can go past in one crank move that stays allowed and never sinks below where it started
+  const legOk = (p0, p1) => {
+    const d0 = midIK(p0[0] - M.H0[0], p0[1] - M.H0[1]), d1 = midIK(p1[0] - M.H0[0], p1[1] - M.H0[1]);
+    if (typeof d0 === 'string' || typeof d1 === 'string') return false;
+    for (let i = 0; i <= 20; i++) {
+      const t = i / 20, d = [d0[0] + t * (d1[0] - d0[0]), d0[1] + t * (d1[1] - d0[1])], r = midSolve(...d);
+      if (!r.ok || r.H[1] < p0[1] - 0.05) return false;
+      const p = clonePose(cur); p.mid[k] = d; if (sideStatus(p, k, false, rec)) return false;
+    }
+    return true;
+  };
+  for (let i = 0; i + 2 < pts.length - 1;) { if (legOk(pts[i], pts[i + 2])) pts.splice(i + 1, 1); else i++; }
+  const way = [];
+  for (const [px, py] of pts.slice(0, -1)) { const d = midIK(px - M.H0[0], py - M.H0[1]); if (typeof d === 'string') return `${k} middle ramp: ${d}`; way.push(d); }
+  // lifting: up from the ground, then across, ending exactly on the goal's cranks; lowering: the
+  // same path backwards from the current (lifted) cranks, ending on the goal (grounded)
+  if (aDown) { way.push([...goal.mid[k]]); return way; }
+  way.reverse(); way.push([...goal.mid[k]]); return way;
+}
+// the stages of a Go that ramps the middles, or null (plain Go); logs and returns 'refused' when
+// a ramp is needed but not allowed
+function rampPlan(from, keys, goal) {
+  const ms = keys.filter(isMidKey), cs = keys.filter((k) => !isMidKey(k));
+  if (!ms.length) return null;
+  // wheels coming down first: a middle that ends on the ground moves before the corners
+  const gGoal = cornerGround(goal), midDown = ms.some((k) => { const r = midSolve(...goal.mid[k]); return r.ok && gGoal !== null && r.H[1] - M.wheelR - gGoal <= GROUND_BAND_MM; });
+  const stages = []; let cur = clonePose(from), ramped = false;
+  const corners = () => { if (!cs.length) return; const p = clonePose(cur); for (const k of cs) setKey(p, k, goal); stages.push({keys: cs, goal: p}); cur = p; };
+  const middles = () => {
+    const ways = {}; let n = 1;
+    for (const k of ms) { const w = midRamp(cur, goal, k); if (typeof w === 'string') return w; ways[k] = w || [[...goal.mid[k]]]; if (w) ramped = true; n = Math.max(n, ways[k].length); }
+    for (let i = 0; i < n; i++) { const p = clonePose(cur); for (const k of ms) p.mid[k] = [...ways[k][Math.min(i, ways[k].length - 1)]]; stages.push({keys: ms, goal: p}); cur = p; }
+    return null;
+  };
+  let why = null;
+  if (midDown) { why = middles(); if (!why) corners(); } else { corners(); why = middles(); }
+  if (why) { logLine('err', `Go refused: ${why}`); return 'refused'; }
+  if (!ramped) return null;
+  let p = clonePose(from);
+  for (const [i, st] of stages.entries()) {
+    const bad = pathProblem(p, st.keys, st.goal);
+    if (bad) { logLine('err', `Go refused: middle-wheel ramp step ${i + 1}/${stages.length}: ${bad}`); return 'refused'; }
+    p = clonePose(st.goal);
+  }
+  return stages;
+}
+// next: the stages still to run after this one ([{keys, goal}]); staged: this is one of them
+function goTo(keys, goalIn = null, next = null, staged = false) {
   if (!transport || !info) { logLine('err', 'not connected'); return; }
   if (run) { logLine('warn', 'already moving: wait for it or press STOP'); return; }
   if (brakesEngaged) { logLine('err', 'brakes engaged: Release brakes first'); return; }
   const goal = clonePose(goalIn || target), from = clonePose(shownPose());
   keys = keys.filter((k) => !liveReady(k) || errOf(valOf(goal, k), valOf(from, k)) > ARRIVE_DEG);
-  if (!keys.length) { logLine('sys', 'already at the target'); return; }
+  if (!keys.length) {
+    if (next && next.length) { const [st, ...rest] = next; goTo(st.keys, st.goal, rest, true); return; }
+    logLine('sys', 'already at the target'); return;
+  }
   const missing = keys.filter((k) => !liveReady(k));
   if (missing.length) { logLine('err', `no live pose or direction not confirmed for ${missing.map((k) => isMidKey(k) ? 'M' + k : k).join(', ')}; nothing sent`); return; }
   // all six to a level target from a level pose: the firmware moves them on ONE plane
-  if (keys.length === 6) {
+  if (keys.length === 6 && !staged) {
     const lv = levelInfo(goal), lf = levelInfo(from);
     if (lv && lf && lv.spread < 0.5 && lf.spread < 3 && MIDS.every((m) => Math.abs(lv.hx[m.key] - lf.hx[m.key]) < 3)) {
       const mmS = Math.max(1, +$('planeSpeed').value || 20);
@@ -942,7 +1074,18 @@ function goTo(keys, goalIn = null, next = null) {
   }
   // every linkage starts together and runs at a speed scaled to its own travel, so all arrive
   // together and the whole robot moves along one straight line: that line is what is checked
+  if (!staged) {
+    const t0 = performance.now(), plan = rampPlan(from, keys, goal);
+    if (window.__debugTiming) console.log(`rampPlan ${(performance.now() - t0).toFixed(0)} ms`);
+    if (plan === 'refused') return;
+    if (plan) {
+      logLine('sys', `Go in ${plan.length} steps: middle wheels lift / lower straight, not dragged`);
+      const [first, ...rest] = plan;
+      goTo(first.keys, first.goal, rest, true); return;
+    }
+  }
   const why = pathProblem(from, keys, goal);
+  if (why && staged) { logLine('err', `Go stopped: ${why}`); return; }
   if (why) {
     // the straight way crosses a limit: try the middles first, then the corners (or the other way
     // round), e.g. into Forward mode the 5-bars must go forward before the front corners rise
@@ -952,7 +1095,7 @@ function goTo(keys, goalIn = null, next = null) {
       const mid = clonePose(from); for (const k of s1) setKey(mid, k, goal);
       if (pathProblem(mid, s2, goal)) continue;
       logLine('sys', `Go in two steps (${label}): the direct way ${why}`);
-      goTo(s1, goal, s2); return;
+      goTo(s1, goal, [{keys: s2, goal}], true); return;
     }
     logLine('err', `Go refused: ${why}`); return;
   }
@@ -993,9 +1136,9 @@ function runTick() {  // watches a Go until every linkage has arrived
       return;
     }
   }
-  const nx = run.next, g = run.goal;
+  const nx = run.next;
   run = null;
-  if (nx) { logLine('ok', 'first step reached'); goTo(nx, g); return; }
+  if (nx && nx.length) { const [st, ...rest] = nx; logLine('ok', `step reached, ${nx.length} to go`); goTo(st.keys, st.goal, rest, true); return; }
   logLine('ok', 'target reached'); update();
 }
 function jog(node, deg) { logLine('tx', `jog ${node} by ${deg}° raw`); send(T.JOG, pack(['u8', node], ['f32', deg])); }
@@ -1216,9 +1359,11 @@ function keyStick() {
   pad.tw = (k.has('cw') ? 1 : 0) - (k.has('ccw') ? 1 : 0);
   $('dvTwist').value = pad.tw; padSet(x, y);
 }
-function driving() { return !!(pad.lastDrive && pad.lastDrive.mode && pad.lastDrive.state === 1); }
+// the console's pad drives only a mode the console switched on: while the joystick drives (source 2)
+// the pad is idle and nothing is streamed, so the two never fight over the set-point
+function driving() { return !!(pad.lastDrive && pad.lastDrive.mode && pad.lastDrive.state === 1 && pad.lastDrive.source !== 2); }
 function sendDrive() {
-  if (!transport || !pad.lastDrive || !pad.lastDrive.mode) return;
+  if (!transport || !pad.lastDrive || !pad.lastDrive.mode || pad.lastDrive.source === 2) return;
   const sc = +$('dvScale').value || 0.5, active = pad.held || pad.keys.size > 0 || pad.tw !== 0;
   const x = active ? pad.x * sc : 0, y = active ? pad.y * sc : 0, tw = active ? pad.tw * sc : 0;
   send(T.DRIVE_CMD, pack(['f32', x], ['f32', y], ['f32', tw]));
@@ -1263,7 +1408,7 @@ function driveFrame(s) {
   $('dvHoloWhy').style.color = d.holoWhy ? '' : 'var(--ok)'; $('dvFwdWhy').style.color = d.fwdWhy ? '' : 'var(--ok)';
   const st = DSTATE[d.state] || '?';
   $('dvState').innerHTML = `<b style="color:${d.state === 1 ? 'var(--ok)' : d.state === 2 ? 'var(--bad)' : 'var(--ink-2)'}">${st}</b> · ${MODE_NAME[d.mode] || '?'}` + (d.source ? ` · from the ${DSRC[d.source]}` : '') + (d.lastStop ? ` · ${d.lastStop}` : '');
-  $('dvPad').classList.toggle('off', !(on && d.state === 1));
+  $('dvPad').classList.toggle('off', !(on && d.state === 1 && d.source !== 2));
   $('dvTwist').disabled = !(on && d.state === 1);
   if (!(on && d.state === 1) && (pad.held || pad.keys.size)) padRelease();
   const caps = info && info.caps, sc = +$('dvScale').value || 0.5;

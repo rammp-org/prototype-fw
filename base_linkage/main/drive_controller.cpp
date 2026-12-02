@@ -77,7 +77,7 @@ std::string DriveController::set_mode(std::optional<drive::Mode> mode, Source so
   const auto pose = config_.pose();
   std::lock_guard lock(mutex_);
   if (mode && *mode == drive::Mode::Off) {
-    off_unlocked();
+    off_unlocked(source == Source::Joystick ? "switched off by the joystick" : "switched off from the console / CLI");
     return "";
   }
   if (config_.allowed && !config_.allowed())
@@ -94,7 +94,7 @@ std::string DriveController::set_mode(std::optional<drive::Mode> mode, Source so
   if (const auto why = why_not(m, pose); !why.empty())
     return std::string(drive::mode_name(m)) + ": " + why;
   if (mode_ != drive::Mode::Off && mode_ != m)
-    off_unlocked(); // switching straight from one mode to the other: the old wheels go off first
+    off_unlocked(""); // switching straight from one mode to the other: the old wheels go off first
   if (config_.lock_linkages)
     config_.lock_linkages(true);
   mode_ = m;
@@ -110,7 +110,10 @@ std::string DriveController::set_mode(std::optional<drive::Mode> mode, Source so
 std::string DriveController::command(double x, double y, double twist, Source source) {
   std::lock_guard lock(mutex_);
   if (mode_ == drive::Mode::Off)
-    return "drive mode is off";
+    return last_stop_.empty() ? std::string("drive mode is off") : "drive mode is off (" + last_stop_ + ")";
+  if (source != source_ && source_ != Source::None)
+    return source_ == Source::Joystick ? "the joystick is driving: switch the mode on here to take over"
+                                       : "the console is driving: enable on the joystick to take over";
   if (state_ == State::Stopped)
     return "stopped (" + last_stop_ + "): switch the mode on again";
   if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(twist))
@@ -118,7 +121,6 @@ std::string DriveController::command(double x, double y, double twist, Source so
   x_ = x;
   y_ = y;
   twist_ = twist;
-  source_ = source;
   last_cmd_ = std::chrono::steady_clock::now();
   return "";
 }
@@ -138,7 +140,12 @@ void DriveController::set_profile_scale(double s) {
   profile_ = std::clamp(s, 0.1, 1.0);
 }
 
-void DriveController::off_unlocked() {
+void DriveController::off(const char *why) {
+  std::lock_guard lock(mutex_);
+  if (mode_ != drive::Mode::Off)
+    off_unlocked(why);
+}
+void DriveController::off_unlocked(const std::string &why) {
   if (config_.wheels) {
     std::array<std::optional<float>, drive::kWheels> none{};
     config_.wheels(none);
@@ -147,6 +154,7 @@ void DriveController::off_unlocked() {
     config_.lock_linkages(false);
   mode_ = drive::Mode::Off;
   state_ = State::Off;
+  last_stop_ = why;
   source_ = Source::None;
   x_ = y_ = twist_ = 0;
   last_twist_ = {};
@@ -184,8 +192,7 @@ void DriveController::tick() {
   if (mode_ == drive::Mode::Off)
     return;
   if (config_.allowed && !config_.allowed()) {
-    off_unlocked(); // brakes engaged: everything off
-    last_stop_ = "brakes engaged";
+    off_unlocked("brakes engaged"); // everything off
     return;
   }
   if (state_ == State::Driving) {

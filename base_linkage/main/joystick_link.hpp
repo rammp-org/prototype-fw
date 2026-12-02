@@ -8,13 +8,17 @@
 //   The controller's own timeouts hold zero after 0.5 s and stop after 2 s without one.
 // - DriveCommand ENABLE: the profile (LOW / NORMAL / HIGH = 50 / 75 / 100 % of the caps), then the
 //   drive mode of the pose the robot is in (holonomic or forward drive; refused otherwise, the
-//   reason shown in MibStatus). DISABLE: stop (zero held, not powered off).
+//   reason shown in MibStatus). DISABLE: stop (zero held, not powered off). AUTONOMOUS, SHARED
+//   and push_assist: refused (and anything running stopped); this base drives from the stick only.
 // - MibStatus every 500 ms (the HMI declares the link lost after 2 s without it): INITIALIZING
-//   until the CAN bus is up, ENABLED while the joystick drives, IDLE otherwise, ERROR with the
-//   reason when an ENABLE was refused or driving stopped. seatState stays zero. Sent in
-//   the pre-PEAR layout (base::wire::MibStatusV0, joystick_logic.hpp): the HMIs in use do not
-//   have the PEAR fields the submodule's MibStatus carries. Topic names: the submodule's
-//   (rammp/joystick/..., rammp/mib/status), not pace-hmi-fw main's ROS 2 names (rt/...).
+//   until the CAN bus is up, ENABLED while the joystick drives, ERROR only while the brakes are
+//   latched (the HMI asks nothing while ERROR), IDLE otherwise. A refused ENABLE or a stop is
+//   IDLE with the reason in error_message for 10 s (the HMI shows it as "not granted" /
+//   "driving stopped" and may ask again). current_seat_state stays zero.
+// - Spec: rammp-rtps main as pace-hmi-fw main pins it (eee8b44, ROS 2 wire names:
+//   rt/rammp/joystick/xy_twist, rt/rammp/drive_command, rt/rammp/mib/status), from this
+//   project's own submodule external/rammp-rtps-main. prototype-fw's external/rammp-rtps stays
+//   on the PEAR branch for PEAR. Flash the HMI from pace-hmi-fw at the same rammp-rtps commit.
 // - SeatCommand and Diagnostics are not used here (linkages: the web console).
 #include <atomic>
 #include <chrono>
@@ -59,7 +63,7 @@ private:
   Config config_;
   JoystickLogic logic_;
   std::unique_ptr<espp::RtpsParticipant> participant_;
-  std::unique_ptr<espp::Publisher<wire::MibStatusV0>> status_pub_;
+  std::unique_ptr<espp::Publisher<rammp::MibStatus>> status_pub_;
   std::unique_ptr<espp::Subscriber<rammp::XYTwist>> twist_sub_;
   std::unique_ptr<espp::Subscriber<rammp::DriveCommand>> drive_sub_;
   std::unique_ptr<espp::Timer> publish_timer_;

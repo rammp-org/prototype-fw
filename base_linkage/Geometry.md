@@ -1,6 +1,6 @@
 # base_linkage geometry, calibration and limits
 
-**Rev J — 2026-12-02**
+**Rev N — 2026-12-02**
 
 | Rev | Date | Change |
 |---|---|---|
@@ -14,6 +14,10 @@
 | H | 2026-12-01 | Level move is one synchronized profile move per motor (not a streamed plane). Middle axles held at their fore/aft x. Corner-vs-middle mismatch of a straight-line joint move: 0.3 mm (127→152), 2.6 mm (127→200), 11.2 mm (49→253); the firmware predicts it and STOPs at prediction + 8 mm. |
 | I | 2026-12-01 | Corner-to-5-bar clearance from Jon's 3D CAD (§6), replacing the 2D estimate (§6 old) and the middle collision grid; minimum 2 mm (Jon); corner travel top +33 → +50 (Jon's FWD-mode pose +49.58); axle may sit up to 5 mm above an elbow (FWD mode has 2 mm). Each side checked with its own parts: the right 5-bar is the left one turned 180°. |
 | J | 2026-12-02 | Drive kinematics from the CAD (§7): wheel contacts, radii and omni roll directions for the Holonomic and Forward-drive poses; the pose tests the controller uses before it will drive. Corner omnis form an X (FL/RR roll forward-right): turn lever 468 mm, not PEAR's 28 mm. |
+| K | 2026-12-02 | Middle wheels leave / meet the ground vertically between Holonomic and Forward (§8, console Go): the direct crank move dragged them 24 mm fore/aft within 1 mm of the floor; now 0 mm. Only ~2–3 mm of straight lift is possible 100 mm forward (over-centre limit), then a ramp along that limit. |
+| L | 2026-12-02 | Ramp with one stop fewer (§8): ramp points the wheel can pass in one allowed crank move without sinking are skipped (Forward → Holonomic: corners, lift, ramp to −80, goal; same 0.0 mm drag). |
+| M | 2026-12-02 | Corner travel top +50 → **+44**: near +49.6 the corner hits itself (the mirror of the bottom contact; the front corners stalled at the torque limit going into FWD mode). Ken (CAD): 5 mm less wheel lift clears; lift is ~1 mm/° there (63.5 mm at +49.58, 58.1 mm at +44). FWD-mode front corners +49.58 → +44. The corner reading window keeps its centre (−50.85). |
+| N | 2026-12-02 | Recovery from outside the travel (§4): a corner read outside its travel may move back in, never further out; every command must end inside the travel; the side still shows the error until it is back. |
 
 Sources: Ken's STEP (CAD pose) and Jon's STEP rebuilt at the calibrated pose
 (2026-11-30). Code: `main/base_geometry.hpp`, `main/base_calibration.hpp`; checked by
@@ -46,7 +50,7 @@ Motors M1 (−65, 260.7), M2 (65, 260.7); cranks 160.01; links 235.03; axle at C
 
 ## 4. Limits (`check_side`, all refused, never clamped)
 
-1. Corner s within **−151.7** … **+50**: bottom = drive link meets the swing arm front plate at −154.70 (Jon's CAD, tangent) plus a 3° guard; top = Jon's FWD-mode pose (+49.58) rounded up.
+1. Corner s within **−151.7** … **+44**. **Recovery (Rev N):** a corner read outside it (after a limit change, a stall, a push) gets its own reading +0.5° as its bound, tightening as it comes back; any Go / jog that ends inside the travel and never takes it further out is allowed, so you can always get Home. Status keeps showing "outside its travel" until it is back. Travel: bottom = drive link meets the swing arm front plate at −154.70 (Jon's CAD, tangent) plus a 3° guard; top = **+44** (Rev M): the corner hits itself near +49.6; Ken: 5 mm less wheel lift (58 mm) clears.
 2. Front crank a1 within 90 … 270, rear a2 within −90 … 90 (±90° of horizontal, outward).
 3. 5-bar closes; the axle at most **5 mm** above either elbow (FWD mode: the rear lower link is nearly flat, axle 2 mm above its elbow).
 4. Wheel bottom at or below the base underside (y 76).
@@ -99,7 +103,7 @@ Checked against exact 3D (FCL) distances:
 | Jon's HOLONOMIC pose | 34 | | |
 
 Consequences:
-- Jon's FWD mode (front s +49.58, both axles 100 mm forward on the ground) and HOLONOMIC pose
+- FWD mode (front s +44 since Rev M; Jon's CAD +49.58; both axles 100 mm forward on the ground) and HOLONOMIC pose
   pass on both sides, ±3° grace included.
 - A straight joint move from the CAD or HOLONOMIC pose into FWD mode brings the right front drive
   link into the Lower Rear half way: the console splits such a Go (middles first, then corners;
@@ -158,4 +162,38 @@ The Forward test does not check that the middles sit at x +100: elsewhere, the t
 the kinematics is off by the difference (the base still drives straight).
 
 The linkages are locked while a drive mode is on (jog, move, level, reference all refused).
+
+## 8. Middle wheels on and off the ground (Rev K, console Go)
+
+A Go moves each motor along a straight line in crank angle, so the axle of a 5-bar follows a
+curve. Between the Holonomic pose (axle 25 mm up, x 0) and the Forward pose (axle on the ground,
+100 mm forward) that curve meets the ground at a shallow angle: **23.7 mm of fore/aft travel
+while the wheel is within 1 mm of the floor** (31 mm within 2 mm) — the drag Jon saw.
+
+The console now plans such a Go (any middle going between "on the ground" — wheel bottom within
+3 mm of the lowest corner wheel — and lifted, with more than 2 mm fore/aft change):
+
+1. **Straight up / down first**, as far as the limits allow at that fore/aft position. At 100 mm
+   forward the over-centre limit (axle at most 5 mm above an elbow) allows only **~2–3 mm**
+   (1 mm kept as margin: 1.9 mm used).
+2. **A ramp along that limit**: every 10 mm fore/aft, as high as allowed (−90: +7.3 mm,
+   −80: +13.5 mm).
+3. Once 10 mm clear, **straight to the goal** if that crank move stays allowed and ≥ 5 mm clear.
+4. (Rev L) Ramp points the wheel can pass in one crank move that stays allowed and never sinks
+   below where it started are dropped: lift 1.9 mm, one leg to −80 / +13.5 mm, then the goal.
+
+Result (Forward → Holonomic, from the commanded cranks): **0.0 mm fore/aft within 1 mm of the
+floor, 0.1 mm within 2 mm, 5.9 mm within 5 mm**; the long last leg stays ≥ 13.5 mm up. Holonomic →
+Forward is the same path backwards. Every leg is checked with the same limits as any Go.
+
+Order keeps four wheels down: wheels coming down move first, wheels going up after —
+Holonomic → Forward: middles (ramp down), then the front corners up; Forward → Holonomic: the
+front corners down, then the middles (ramp up). 4 steps each; each step stops and waits for
+arrival (the drives do not blend set-points; the console sees arrival on its 200 ms telemetry).
+
+**Open (on the floor):** the straight lift at the Forward position is only ~2 mm. If the middle
+tires deflect more than that under load, the wheel is still touching for the start of the ramp
+(rising ~0.5 mm per mm of travel there). Watch it on the first floor test. Options if it still
+scuffs: allow more over-centre at that pose (Ken's call: the 5-bar nears its toggle), or put the
+Forward axle at 90 mm forward (8 mm straight lift possible).
 

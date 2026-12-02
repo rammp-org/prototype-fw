@@ -26,12 +26,12 @@ flags=(-std=c++20 -Wall -Wextra -I ../main)
 "$CXX" "${flags[@]}" -o "$out/drive" drive_host_test.cpp ../main/drive_controller.cpp
 "$out/drive"
 # joystick HMI logic against the real rammp-rtps message structs (the submodule)
-msgs_inc="${RAMMP_RTPS_MESSAGES:-../../external/rammp-rtps/components/rammp_rtps_messages/include}"
+msgs_inc="${RAMMP_RTPS_MESSAGES:-../../external/rammp-rtps-main/components/rammp_rtps_messages/include}"
 if [[ -f "$msgs_inc/messages.hpp" ]]; then
   "$CXX" "${flags[@]}" -I "$msgs_inc" -o "$out/joystick" joystick_host_test.cpp ../main/drive_controller.cpp
   "$out/joystick"
 else
-  echo "SKIP joystick_host_test: no rammp-rtps messages at $msgs_inc (git submodule update --init)"
+  echo "SKIP joystick_host_test: no rammp-rtps messages at $msgs_inc (git submodule update --init external/rammp-rtps-main)"
 fi
 "$CXX" "${flags[@]}" -I "$stream_frame_inc" -o "$out/protocol" protocol_host_test.cpp
 "$out/protocol"

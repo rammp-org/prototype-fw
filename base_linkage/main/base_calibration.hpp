@@ -77,8 +77,9 @@ inline double mid_side_sign(Side side) { return side == Side::Left ? 1.0 : -1.0;
 
 /// The linkage coordinate of motor i (corner s, or middle crank a1 / a2) from
 /// its raw reading; nullopt if it is not calibrated.
-/// centre of the corner reading window: the middle of the travel (-66); the window is +-180 around it
-inline constexpr double kCornerWrapCenter = (corner::kMinS + corner::kMaxS) / 2.0;
+/// centre of the corner reading window, +-180 around it. Fixed at the middle of the Rev I travel
+/// (-151.7 .. +50): narrowing the top limit (Rev M) must not move where a reading wraps.
+inline constexpr double kCornerWrapCenter = -50.85;
 
 inline std::optional<double> model_from_raw(size_t i, double raw_deg, const Calibration &cal) {
   const auto &m = kMotors[i];

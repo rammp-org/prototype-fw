@@ -672,6 +672,7 @@ extern "C" void app_main(void) {
                   return drive.command(x, y, tw, base::DriveController::Source::Console);
                 },
                 .stop = [&drive](const char *why) { drive.stop(why); },
+                .off = [&drive](const char *why) { drive.off(why); },
                 .status = [&drive] { return drive_status(drive); },
                 .holo_v = static_cast<float>(base::DriveController::kHoloCaps.v_mps),
                 .holo_w_deg = static_cast<float>(base::DriveController::kHoloCaps.w_deg_s),

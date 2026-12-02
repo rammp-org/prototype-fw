@@ -86,6 +86,8 @@ struct DriveHooks {
   /// joystick-shaped: x + = right, y + = forward, twist + = clockwise, -1..1. "" = ok.
   std::function<std::string(float x, float y, float twist)> command;
   std::function<void(const char *why)> stop;
+  /// the mode off, every wheel shaft free; the reason shows as the last stop
+  std::function<void(const char *why)> off;
   std::function<DriveStatus()> status;
   float holo_v{0}, holo_w_deg{0}, fwd_v{0}, fwd_w_deg{0}; ///< caps, for INFO
 };

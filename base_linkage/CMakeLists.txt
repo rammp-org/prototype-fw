@@ -5,10 +5,12 @@ cmake_minimum_required(VERSION 3.20)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
-# The shared RTPS spec (joystick HMI messages): the rammp-rtps git submodule, as pear/.
-set(RAMMP_RTPS_COMPONENTS "${CMAKE_CURRENT_LIST_DIR}/../external/rammp-rtps/components")
+# The shared RTPS spec (joystick HMI messages): rammp-rtps main, pinned in its own submodule
+# external/rammp-rtps-main at the commit pace-hmi-fw main uses, so this board and the HMI
+# share one spec. external/rammp-rtps (PEAR's branch, for pear/) is not used here.
+set(RAMMP_RTPS_COMPONENTS "${CMAKE_CURRENT_LIST_DIR}/../external/rammp-rtps-main/components")
 if(NOT EXISTS "${RAMMP_RTPS_COMPONENTS}/rammp_rtps_messages")
-  message(FATAL_ERROR "Missing the rammp-rtps submodule: run git submodule update --init")
+  message(FATAL_ERROR "Missing the rammp-rtps-main submodule: run git submodule update --init external/rammp-rtps-main")
 endif()
 
 set(EXTRA_COMPONENT_DIRS

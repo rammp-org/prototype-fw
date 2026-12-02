@@ -48,12 +48,17 @@ OTA update and crash dumps use the stock espp consoles
   grouped (pair) Go are unchanged.
 - **Holonomic** / **Forward mode** (bottom panel, next to All home): set all six targets to
   Jon's CAD driving poses (Go all moves). Holonomic: corners at the CAD pose, both middles
-  lifted 25 mm. Forward mode: front corners up 63 mm (s +49.6), both middle axles 100 mm
+  lifted 25 mm. Forward mode: front corners up 58 mm (s +44; Rev M), both middle axles 100 mm
   forward on the ground, rear corners on the ground.
 - **Two-step Go**: when the straight way to the targets crosses a limit, Go tries the middles
   first and then the corners (or the other way round) and runs it in two steps if that is
   clear (e.g. CAD / Holonomic → Forward mode: middles first; out of Forward mode: corners first).
-- **Limits** match the firmware (Geometry.md Rev J): corner travel −151.7 … +50, axle up to
+- **Middle wheels lift / lower straight** (Geometry.md §8): a Go that takes a middle wheel off or
+  onto the ground with a fore/aft change (Holonomic ↔ Forward) runs as a few steps — straight
+  up/down as far as the limits allow, a ramp along the over-centre limit, then straight to the
+  goal — so it does not drag along the floor. Wheels coming down move first, wheels going up
+  after (four wheels stay down). The log says "Go in N steps".
+- **Limits** match the firmware (Geometry.md Rev N): corner travel −151.7 … +44 (a corner already outside it may be sent back in, never further out), axle up to
   5 mm over centre, every corner ≥ 2 mm from its 5-bar in 3D (from Jon's CAD) within ±3°.
 - **All 6 heights**: one slider puts all six wheel bottoms on one plane, given as depth below
   the plate (middle axles straight below their CAD x). Its range is what every wheel can
@@ -91,7 +96,8 @@ OTA update and crash dumps use the stock espp consoles
   commands a second while held and zeros when released; releasing, Esc / Space, or a lost
   link stops (the board holds zero after 0.5 s, stops after 2 s). The table shows each
   wheel's set-point; the joystick line shows the HMI link (none / heard / driving). While a
-  mode is on the linkages are locked and the wheel bench buttons are disabled.
+  mode is on the linkages are locked and the wheel bench buttons are disabled. While the
+  joystick drives, the pad is greyed out and the page sends nothing (click a mode to take over).
 - **Torque page** (scroll down, or **▾ Torque** in the bottom panel): a table of every motor
   (drive state, position, torque ‰, torque from current × 100, output sensor, speed) and
   one chart per linkage laid out like the robot: the last 30 s in N·m at the output, solid

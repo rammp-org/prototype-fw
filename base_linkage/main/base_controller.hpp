@@ -231,6 +231,12 @@ private:
   Config config_;
   Calibration cal_{};
   std::array<Watch, kMotorCount> watch_{};
+  /// Corner recovery bounds (Rev N): a corner read outside its travel may sit up to its own
+  /// reading + kRecoverMarginDeg; the bound only tightens as it comes back, and resets to the
+  /// travel once it is inside. Updated by read_models(); used by side_pose_from().
+  static constexpr double kRecoverMarginDeg = 0.5;
+  std::array<double, kMotorCount> recover_lo_{}, recover_hi_{};
+  std::array<bool, kMotorCount> recovering_lo_{}, recovering_hi_{};
   std::array<bool, kMotorCount> configured_{}; ///< profile set up since boot
   std::array<double, kMotorCount> profile_scale_{1, 1, 1, 1, 1, 1, 1, 1}; ///< speed scale last written (-1 unknown)
   /// Brakes latched on: set at boot and by engage_brakes() (or a failed release), cleared only by

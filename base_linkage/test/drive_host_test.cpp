@@ -99,7 +99,8 @@ int main() {
     check(!dc.set_mode(std::nullopt, S::Console).empty(), "CAD pose: auto refused");
     set_pose(0, 0, holo);
     check(dc.command(0, 1, 0, S::Console) == "drive mode is off", "command refused while off");
-    check(dc.set_mode(std::nullopt, S::Console).empty() && dc.mode() == Mode::Holonomic && locked, "auto picks holonomic, linkages locked");
+    check(dc.set_mode(std::nullopt, S::Joystick).empty() && dc.mode() == Mode::Holonomic && locked, "auto picks holonomic, linkages locked");
+    check(dc.command(0, 1, 0, S::Console).find("joystick is driving") != std::string::npos, "joystick drives: the console's stick is refused");
     check(last[FL] && *last[FL] == 0.0f && !last[ML] && !last[MR], "holonomic on: corners held at zero, middles off");
     check(dc.command(0, 1, 0, S::Joystick).empty(), "stick forward accepted");
     dc.tick();
@@ -119,8 +120,13 @@ int main() {
     dc.tick();
     check(dc.state() == DriveController::State::Stopped && *last[FL] == 0.0f, "left the pose: stopped at zero");
     check(dc.set_mode(Mode::Off, S::Console).empty() && !locked && !last[FL] && dc.mode() == Mode::Off, "off: unlocked, every drive off");
+    check(dc.command(0, 1, 0, S::Joystick).find("switched off from the console") != std::string::npos, "off: a stick command says who switched it off");
+    set_pose(0, 0, holo);
+    check(dc.set_mode(Mode::Holonomic, S::Console).empty(), "holonomic again");
+    dc.off("Wheels off (console)");
+    check(dc.mode() == Mode::Off && dc.snapshot().last_stop == "Wheels off (console)", "off(why): the reason is kept");
     // forward drive
-    set_pose(49.58, 0, fwd);
+    set_pose(44.0, 0, fwd);
     check(dc.ready(Mode::ForwardDrive).empty(), "forward-drive pose ready: " + dc.ready(Mode::ForwardDrive));
     check(dc.set_mode(std::nullopt, S::Joystick).empty() && dc.mode() == Mode::ForwardDrive, "auto picks forward drive");
     dc.command(0, 1, 0, S::Joystick);

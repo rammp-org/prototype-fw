@@ -31,9 +31,9 @@ bool JoystickLink::start(const std::string &interface_address) {
     participant_.reset();
     return false;
   }
-  status_pub_ = std::make_unique<espp::Publisher<wire::MibStatusV0>>(
-      *participant_, espp::Publisher<wire::MibStatusV0>::Config{.topic = MIB::kMibStatus.name,
-                                                             .type_name = MIB::kMibStatus.type});
+  status_pub_ = std::make_unique<espp::Publisher<rammp::MibStatus>>(
+      *participant_, espp::Publisher<rammp::MibStatus>::Config{.topic = rammp::kMibStatus.name,
+                                                             .type_name = rammp::kMibStatus.type});
   twist_sub_ = std::make_unique<espp::Subscriber<rammp::XYTwist>>(
       *participant_, espp::Subscriber<rammp::XYTwist>::Config{
                          .topic = rammp::kJoystickXYTwist.name,
@@ -44,8 +44,8 @@ bool JoystickLink::start(const std::string &interface_address) {
                          }});
   drive_sub_ = std::make_unique<espp::Subscriber<rammp::DriveCommand>>(
       *participant_, espp::Subscriber<rammp::DriveCommand>::Config{
-                         .topic = rammp::kJoystickDriveCommand.name,
-                         .type_name = rammp::kJoystickDriveCommand.type,
+                         .topic = rammp::kDriveCommand.name,
+                         .type_name = rammp::kDriveCommand.type,
                          .on_message = [this](const rammp::DriveCommand &m) { logger_.info("{}", logic_.drive_command(m)); }});
   if (!status_pub_->is_valid() || !twist_sub_->is_valid() || !drive_sub_->is_valid()) {
     logger_.error("RTPS endpoints not created (raise CONFIG_RTPS_LIMIT_NUM_* ?)");
@@ -60,7 +60,7 @@ bool JoystickLink::start(const std::string &interface_address) {
       .log_level = espp::Logger::Verbosity::WARN,
   });
   logger_.info("RTPS up on {}: sub {} / {}, pub {}", interface_address, rammp::kJoystickXYTwist.name,
-               rammp::kJoystickDriveCommand.name, MIB::kMibStatus.name);
+               rammp::kDriveCommand.name, rammp::kMibStatus.name);
   return true;
 }
 
