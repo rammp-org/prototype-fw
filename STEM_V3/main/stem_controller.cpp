@@ -547,6 +547,9 @@ bool StemController::stop_unlocked() {
   for (auto &motor : config_.motors) {
     motor.request_halt(kStopDecel);
   }
+  if (config_.on_stop) {
+    config_.on_stop(); // the seat swivel (see Config::on_stop)
+  }
   // Halt: the drives decelerate with the profile deceleration and HOLD, still
   // enabled (EyouMotor::halt raises the controlword's halt bit, waits for rest,
   // and makes the reached position the set-point). A pair whose halt was not
@@ -724,6 +727,8 @@ bool StemController::engage_brakes() {
   std::lock_guard<std::mutex> lock(mutex_);
   if (!measuring_) {
     stop_unlocked(); // decelerate to rest first (any move), then switch off
+  } else if (config_.on_stop) {
+    config_.on_stop(); // measure mode had no linkage move to stop; the swivel may
   }
   if (measuring_) {
     for (auto &motor : config_.motors) {

@@ -132,6 +132,11 @@ public:
     /// queue in front of the stop (nobody acknowledged it) would otherwise
     /// delay the stop until the driver gave up; CanBus::flush_pending() drops it.
     std::function<void()> flush_pending_commands{nullptr};
+    /// Optional: run on every STOP (console / CLI STOP, a guard that aborts a
+    /// pose move, engage brakes). main hands it the seat swivel's stop, so one
+    /// STOP stops everything that moves the seat. Must not call back into this
+    /// controller (it runs with the controller's mutex held).
+    std::function<void()> on_stop{nullptr};
     /// The drive profile outside pose moves (Set pair, seat tilt, STOP), as main
     /// writes it at boot; restored when a pose move ends.
     EyouMotor::ProfilePositionConfig profile{60.0f, 20.0f, 20.0f};

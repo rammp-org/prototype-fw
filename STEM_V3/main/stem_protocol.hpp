@@ -49,7 +49,11 @@ static constexpr uint8_t kModule = 7;
 /// v3 (2026-11): output torque sensor block (0x27BD, -F joints) appended to
 /// STATE / TELEMETRY after the CAN block (a v2 host stops before it).
 /// v4 (2026-11): NUDGE / SET_MOTOR_ZERO + NUDGE_RESULT (pair balance bring-up tool).
-static constexpr uint8_t kProtocolVersion = 4;
+/// v5 (2026-12): seat swivel (MyActuator, CAN id 6): SWIVEL_MOVE / SWIVEL_JOG /
+/// SWIVEL_ZERO / SWIVEL_SETUP, a swivel block appended to INFO and to STATE /
+/// TELEMETRY (after the v3 sensor block, so a v4 host is unaffected). STOP and
+/// RESET_FAULT also stop / clear the swivel.
+static constexpr uint8_t kProtocolVersion = 5;
 
 /// Actuator pair indices used in payloads.
 enum class Pair : uint8_t { M1_Seat = 0, M2_Seat = 1, M3_Seat = 2 };
@@ -91,7 +95,16 @@ enum class Msg : uint8_t {
                 ///< (bit0 clear a latched red flag, bit1 reset the step totals) -> NudgeResult | Error
   SetMotorZero = 0x20, ///< u8 motor id: re-zero it to mirror its pair partner, save to NVS
                        ///< -> Ok(f32 bits: how far its reading moved, deg) | Error
-                     ///< Ok(permille) | Error
+  // Seat swivel (v5). Seat degrees, + = seat turns LEFT (CCW seen from above).
+  SwivelMove = 0x21,  ///< f32 seat deg (absolute), f32 speed deg/s (0 = default) -> Ok(0) | Error
+  SwivelJog = 0x22,   ///< f32 delta deg (relative; |delta| <= 10 before a zero, 30 after),
+                      ///< f32 speed deg/s (0 = 5) -> Ok(0) | Error
+  SwivelZero = 0x23,  ///< u8 mode: 0 = the seat faces forward now (set + save), 1 = keep the
+                      ///< saved zero -> Ok(0) | Error
+  SwivelSetup = 0x24, ///< u8 what, i8 value: what 1 = direction (+1: a + jog turned the seat
+                      ///< left, -1: right), what 2 = protocol (2 = V2, 3 = V3; a person
+                      ///< checked), both saved to NVS; what 3 = clear a latched guard
+                      ///< fault (value ignored) -> Ok(0) | Error
   // --- Generic replies (device -> host) --------------------------------------
   Ok = 0x81,    ///< u8 request type, u32 value
   Error = 0x82, ///< u8 request type, u32 code (std::errc), utf8 message
@@ -121,6 +134,10 @@ enum class Msg : uint8_t {
 //       u32 rated torque mNm (0x6076 of the first motor that answered; 0 = not
 //           read yet) - the scale of every per-mille torque figure, so a host
 //           shows and sets the limit in Nm
+//   v5: u8 swivel motor id (0 = no swivel in this build), f32 swivel gear ratio
+//       (actuator output deg per seat deg), f32 min deg, f32 max deg, f32 default
+//       speed deg/s, f32 max speed deg/s, str model (0xB5; empty if V2),
+//       u32 firmware date (0xB2, YYYYMMDD; 0 if V2)
 //
 // State / Telemetry payload:
 //   u32 uptime ms
@@ -139,6 +156,13 @@ enum class Msg : uint8_t {
 //   v3 torque sensor block, one record per motor in the same order as the motor
 //   records: u8 sensor ok, f32 output torque Nm (0x27BD; 0 when !ok - a non -F
 //   joint, or a read that failed)
+//   v5 swivel block: u8 swivel flags (see swivel_flags:: below), u8 fault code
+//       (SeatSwivel::FaultCode), i8 direction (+1 / -1 / 0 unknown), u8 confirmed
+//       protocol (0 / 2 / 3), u8 detected protocol (0 / 2 / 3; 0 = did not identify),
+//       f32 seat deg (measured; NaN without a zero), f32 target deg (NaN: none),
+//       f32 seat deg the SAVED zero would give (NaN: none; shown before "keep"),
+//       f32 actuator output deg (raw), i8 temperature C, f32 current A,
+//       f32 seat speed deg/s
 //
 // IkResult payload:
 //   f32 x_rel, f32 y_rel (echo), u8 reachable, u8 within limits
@@ -156,6 +180,16 @@ static constexpr uint8_t kCanBusOff = 1
 static constexpr uint8_t kMeasuring = 1 << 6; ///< measure mode: brakes hold, sensors read
 static constexpr uint8_t kBrakesEngaged = 1 << 7; ///< Engage: drives off until Release
 } // namespace flags
+
+/// v5: the swivel block's flags byte.
+namespace swivel_flags {
+static constexpr uint8_t kAnswered = 1 << 0;  ///< the last poll got a reply
+static constexpr uint8_t kZeroValid = 1 << 1; ///< zero confirmed since boot
+static constexpr uint8_t kMoving = 1 << 2;
+static constexpr uint8_t kRateMode = 1 << 3;  ///< joystick rate command active
+static constexpr uint8_t kSavedZero = 1 << 4; ///< a zero exists in NVS
+static constexpr uint8_t kProbed = 1 << 5;    ///< the motor answered at boot
+} // namespace swivel_flags
 
 /// v2: the CAN controller's error state (TWAI), as the CAN block's first byte.
 namespace can_state {

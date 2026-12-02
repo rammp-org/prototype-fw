@@ -1,12 +1,49 @@
 # STEM web console
 
 `stem_console.html` is the browser front end for the STEM firmware's USB
-interface: it draws the 5-bar linkage from the firmware's measured pose, lets you
-drag the end effector (M3) to move it, sends direct pose / pair commands and
-shows motor telemetry. It is a single self-contained page (no build step, no
-CDN) in the same style as the [espp web apps](https://esp-cpp.github.io/espp/apps/),
+interface: a **3D view** of the v3.1 rig posed by the measured motor angles
+(with a see-through ghost of the target and a draggable seat-swivel ring), the
+to-scale 2D linkage drawing (drag the seat axis M3 to move), the seat swivel
+panel, pose / pair commands and motor telemetry. It is ONE self-contained page
+(three.js, the CAD meshes and the app inside it; no CDN, works from `file://`)
 and speaks the STEM module (7) of the firmware's espp dispatcher — see
-`../main/stem_protocol.hpp` for the wire protocol.
+`../main/stem_protocol.hpp` for the wire protocol (v5: seat swivel).
+
+## Build (only when you change `src/`)
+
+The page is generated, the same way as `base_linkage/web` (so the two can merge
+later). Edit `src/shell.html` (layout + the console script) or `src/app3d.js`
+(the 3D view), then:
+
+```console
+cd STEM_V3/web/src
+npm install          # once: esbuild + three
+npm run build        # writes ../stem_console.html (commit it)
+```
+
+`src/assets/` holds the CAD scene and meshes, pulled out of the v3.1
+motion-study viewer by `src/tools/viewer_to_assets.py` (seat swivel only; the
+old base swivel and the hidden parts are dropped; pinion ratio 100/12).
+
+## Seat swivel setup (once, then the zero every boot)
+
+The swivel (MyActuator RMD X6-40, CAN id 6) refuses to move until three things
+are known; the panel walks through them (CLI equivalents in brackets):
+
+1. **Protocol** V2 or V3 (`swivel_protocol <2|3> ok`). They differ by 36x in
+   units. A V3 driver names itself (model shown); a V2 one does not. Check the
+   label / the MyActuator tool before confirming. Saved.
+2. **Direction** (`swivel_jog 2`, then `swivel_dir 1|-1`): Jog +2°, then say
+   whether the seat turned left or right. Saved. Small jogs (<= 10°) work
+   before a zero, to bring the seat round to the front.
+3. **Zero, every boot** (`swivel_zero here|keep`): the motor's angle does not
+   survive its own power cycle. "Seat faces forward: zero here", or "Keep saved
+   zero" after checking the 3D seat sits where the real one is.
+
+Then: drag the ring (or the slider) to place the target, Go. STOP (any of
+them) stops the swivel with the linkage; the brakes-engaged state and measure
+mode block it too. A guard trip (seat not following, drift, out of limits,
+motor reboot) stops it and latches until "Clear fault".
 
 Firmware update and crash-dump inspection are **not** part of this page: the
 firmware runs the standard espp OTA (module 0) and core-dump (module 4)

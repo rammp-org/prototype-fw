@@ -1,0 +1,13 @@
+{
+  "name": "stem-console",
+  "private": true,
+  "type": "module",
+  "description": "Builds ../stem_console.html (console + three.js 3D view + v3.1 CAD meshes in one page)",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0",
+    "three": "0.170.0"
+  }
+}

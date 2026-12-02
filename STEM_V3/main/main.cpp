@@ -48,6 +48,7 @@
 #include "paired_eyou_actuator.hpp"
 #include "rtps_participant.hpp"
 #include "rtps_pubsub.hpp"
+#include "seat_swivel.hpp"
 #include "stem_controller.hpp"
 #include "stem_module.hpp"
 #include "stream_frame.hpp"
@@ -77,27 +78,17 @@ constexpr uint16_t kMaxTorquePermille = CONFIG_STEM_MAX_TORQUE_PERMILLE;
 constexpr uint16_t kBootTorquePermille =
     std::min<uint16_t>(CONFIG_STEM_BOOT_TORQUE_PERMILLE, kMaxTorquePermille);
 
-// Base/seat swivel: two MotorActuator (RMD-style) motors sharing the same CAN
-// bus as the Eyou linkage motors. MotorActuator's own gear_ratio_ (36:1) is
-// internal to that actuator; on top of it an external 100:12 gear ratio drives
-// the swivel, so the actuator output shaft turns 100 deg for every 12 deg of
-// swivel (motor rotates 100 deg -> swivel rotates 12 deg).
-constexpr uint8_t kBaseSwivelMotorId = 5;
+// Seat swivel: the MyActuator RMD X6-40 on CAN id 6, a 12-tooth pinion in the
+// 100-tooth ring gear under the seat (8.33 actuator deg per seat deg). Driven by
+// stem::SeatSwivel (seat_swivel.hpp): absolute position commands only, limits,
+// guards, STOP shared with the linkage. The old base swivel (id 5) is not on
+// the v3.1 build and was removed (Dec 2026).
 constexpr uint8_t kSeatSwivelMotorId = 6;
-constexpr float kSwivelGearRatio = 100.0f / 12.0f;
-constexpr float kSwivelDefaultSpeedRpm = 10.0f;
 
 constexpr const char *kSeatXyTwistTopic = "rammp/joystick/seat/xy_twist";
 constexpr const char *kSwivelXyTwistTopic = "rammp/joystick/swivel/xy_twist";
 constexpr float kSwivelJoystickDeadband = 0.2f;
-
-// Joystick-driven swivel state; directions are -1 (backward), 0 (stopped), +1 (forward).
-struct SwivelJoystick {
-  MotorActuator &base;
-  MotorActuator &seat;
-  int8_t base_direction{0};
-  int8_t seat_direction{0};
-};
+constexpr float kSwivelJoystickMaxRate = 10.0f; // seat deg/s at full stick
 
 using Transport = stem::StemModule::Transport;
 using Frame = espp::stream_frame::Frame;
@@ -139,46 +130,28 @@ void handle_seat_xy_twist(espp::Logger &logger, const rammp::XYTwist &sample) {
               sample.y, sample.twist, static_cast<uint32_t>(sample.buttons));
 }
 
-int8_t joystick_direction(float value) {
-  if (value > kSwivelJoystickDeadband) {
-    return 1;
-  }
-  if (value < -kSwivelJoystickDeadband) {
-    return -1;
-  }
-  return 0;
-}
-
-// Commands only on a direction change: the joystick streams continuously.
-void drive_swivel(espp::Logger &logger, const char *name, MotorActuator &motor, float input,
-                  int8_t &current_direction) {
-  const int8_t direction = joystick_direction(input);
-  if (direction == current_direction) {
-    return;
-  }
-  const bool ok =
-      direction == 0 ? motor.stop() : motor.send_velocity(direction * kSwivelDefaultSpeedRpm);
-  if (!ok) {
-    logger.warn("{} swivel command failed", name);
-    return; // retried on the next joystick sample
-  }
-  current_direction = direction;
-  logger.info("{} swivel {}", name,
-              direction > 0 ? "forward" : (direction < 0 ? "backward" : "stop"));
-}
-
-// x drives the base swivel, y drives the seat swivel.
-void handle_swivel_xy_twist(espp::Logger &logger, SwivelJoystick &swivel,
+// The swivel stick's y turns the seat (x was the removed base swivel). A rate
+// command: SeatSwivel streams position set-points while samples keep coming and
+// stops on its own (dead man) when they stop.
+void handle_swivel_xy_twist(espp::Logger &logger, stem::SeatSwivel &swivel,
                             const rammp::XYTwist &sample) {
-  drive_swivel(logger, "base", swivel.base, sample.x, swivel.base_direction);
-  drive_swivel(logger, "seat", swivel.seat, sample.y, swivel.seat_direction);
+  const float y = std::clamp(sample.y, -1.0f, 1.0f);
+  const float rate = std::fabs(y) > kSwivelJoystickDeadband
+                         ? std::copysign((std::fabs(y) - kSwivelJoystickDeadband) /
+                                             (1.0f - kSwivelJoystickDeadband),
+                                         y) * kSwivelJoystickMaxRate
+                         : 0.0f;
+  const auto result = swivel.set_rate(rate);
+  if (result != stem::SeatSwivel::Result::Ok && rate != 0.0f) {
+    logger.warn_rate_limited("swivel joystick ignored: {}", stem::SeatSwivel::to_string(result));
+  }
 }
 
 // Console CLI: the same operations the USB module exposes, on top of the same
 // controller (so limits / rejections / tracked state agree).
 std::unique_ptr<cli::Menu> make_cli_menu(stem::StemController &controller,
-                                         std::span<EyouMotor> actuators, MotorActuator &base_swivel,
-                                         MotorActuator &seat_swivel, CanBus &can_bus) {
+                                         std::span<EyouMotor> actuators,
+                                         stem::SeatSwivel &swivel, CanBus &can_bus) {
   auto menu = std::make_unique<cli::Menu>("STEM");
   menu->Insert(
       "set",
@@ -596,35 +569,80 @@ std::unique_ptr<cli::Menu> make_cli_menu(stem::StemController &controller,
       },
       "Check every pair's positions are mirrored (primary ~= -secondary): check_zero");
   menu->Insert(
-      "set_base",
-      [&base_swivel](std::ostream &out, float swivel_degrees) {
-        const float actuator_degrees = swivel_degrees * kSwivelGearRatio;
-        out << (base_swivel.set_position(actuator_degrees, kSwivelDefaultSpeedRpm)
-                    ? "Base swivel angle command sent.\n"
-                    : "Base swivel angle command failed.\n");
+      "swivel",
+      [&swivel](std::ostream &out) {
+        const auto sw = swivel.snapshot();
+        const auto f = [](float v) { return std::isfinite(v) ? std::to_string(v) : std::string("-"); };
+        out << "seat swivel (motor " << int(swivel.config().motor_id) << "): "
+            << (sw.probed ? (sw.answered ? "answering" : "NOT answering") : "never answered") << "\n"
+            << "  protocol: detected " << stem::swivel::to_string(sw.detected) << ", confirmed "
+            << stem::swivel::to_string(sw.confirmed) << (sw.model[0] ? " model " : "")
+            << sw.model.data() << "\n"
+            << "  direction " << int(sw.direction) << " (+1/-1, 0 = not tested), zero "
+            << (sw.zero_valid ? "confirmed" : "NOT confirmed this boot")
+            << (sw.saved_zero ? " (saved zero would read " + f(sw.saved_zero_seat_deg) + " deg)" : "")
+            << "\n  seat " << f(sw.seat_deg) << " deg, target " << f(sw.target_deg)
+            << " deg, actuator output " << sw.output_deg << " deg, " << int(sw.temperature_c)
+            << " C, " << sw.current_a << " A\n  fault " << int(sw.fault)
+            << (sw.moving ? ", moving" : "") << "\n";
       },
-      "Set the base swivel angle, accounting for the 1:7 external gear: set_base <degrees>");
+      "Seat swivel status: swivel");
   menu->Insert(
-      "set_seat_swivel",
-      [&seat_swivel](std::ostream &out, float swivel_degrees) {
-        const float actuator_degrees = swivel_degrees * kSwivelGearRatio;
-        out << (seat_swivel.set_position(actuator_degrees, kSwivelDefaultSpeedRpm)
-                    ? "Seat swivel angle command sent.\n"
-                    : "Seat swivel angle command failed.\n");
+      "swivel_move",
+      [&swivel](std::ostream &out, float degrees, float speed) {
+        out << "swivel_move " << degrees << ": "
+            << stem::SeatSwivel::to_string(swivel.move_to(degrees, speed)) << "\n";
       },
-      "Set the seat swivel angle, accounting for the 1:7 external gear: set_seat_swivel <degrees>");
+      "Turn the seat to an angle (+ = left), speed deg/s (0 = default): swivel_move <deg> <speed>");
   menu->Insert(
-      "get_base",
-      [&base_swivel](std::ostream &out) {
-        out << "Base swivel angle: " << base_swivel.get_position() / kSwivelGearRatio << " deg\n";
+      "swivel_jog",
+      [&swivel](std::ostream &out, float degrees) {
+        out << "swivel_jog " << degrees << ": "
+            << stem::SeatSwivel::to_string(swivel.jog(degrees, 0.0f)) << "\n";
       },
-      "Read the tracked base swivel angle: get_base");
+      "Turn the seat by a small angle (<= 10 deg before a zero): swivel_jog <deg>");
   menu->Insert(
-      "get_seat_swivel",
-      [&seat_swivel](std::ostream &out) {
-        out << "Seat swivel angle: " << seat_swivel.get_position() / kSwivelGearRatio << " deg\n";
+      "swivel_probe",
+      [&swivel](std::ostream &out) {
+        out << (swivel.probe() ? "swivel answered\n" : "swivel did not answer\n");
       },
-      "Read the tracked seat swivel angle: get_seat_swivel");
+      "Look for the swivel motor again (detect protocol, read NVS settings): swivel_probe");
+  menu->Insert(
+      "swivel_stop",
+      [&swivel](std::ostream &out) {
+        out << (swivel.stop() ? "swivel stopped (holding)\n" : "swivel stop not confirmed\n");
+      },
+      "Stop the seat swivel and hold: swivel_stop");
+  menu->Insert(
+      "swivel_zero",
+      [&swivel](std::ostream &out, const std::string &mode) {
+        const auto r = mode == "keep" ? swivel.keep_saved_zero() : mode == "here" ? swivel.set_zero_here()
+                                                                                : stem::SeatSwivel::Result::InvalidArgument;
+        out << "swivel_zero " << mode << ": " << stem::SeatSwivel::to_string(r) << "\n";
+      },
+      "Seat faces forward now: swivel_zero here | use the saved zero: swivel_zero keep");
+  menu->Insert(
+      "swivel_dir",
+      [&swivel](std::ostream &out, int sign) {
+        out << "swivel_dir " << sign << ": "
+            << stem::SeatSwivel::to_string(swivel.set_direction(static_cast<int8_t>(sign))) << "\n";
+      },
+      "After swivel_jog 2: 1 if the seat turned LEFT, -1 if it turned right: swivel_dir <1|-1>");
+  menu->Insert(
+      "swivel_protocol",
+      [&swivel](std::ostream &out, int version, const std::string &force) {
+        const auto r = swivel.confirm_protocol(static_cast<stem::swivel::Protocol>(version),
+                                               force == "force");
+        out << "swivel_protocol " << version << ": " << stem::SeatSwivel::to_string(r) << "\n";
+      },
+      "Confirm the MyActuator protocol after checking the label: swivel_protocol <2|3> <ok|force>");
+  menu->Insert(
+      "swivel_clear",
+      [&swivel](std::ostream &out) {
+        swivel.clear_fault();
+        out << "swivel fault cleared\n";
+      },
+      "Clear a latched swivel guard fault: swivel_clear");
   return menu;
 }
 
@@ -680,19 +698,15 @@ extern "C" void app_main(void) {
       EyouMotor(can_bus, 105),
       EyouMotor(can_bus, 106),
   }};
-  // MotorCanBus registers its own receivers inside start(), so construct it and
-  // the two swivel motors before starting the bus, and let its start() bring up
-  // the shared CanBus (do not call can_bus.start() separately).
-  MotorCanBus swivel_can_bus(can_bus);
-  MotorActuator::CommunicationFunction swivel_communicate =
-      [&swivel_can_bus](const MotorPacket &command, MotorPacket &response, uint32_t timeout_ms) {
-        if (timeout_ms == 0)
-          return swivel_can_bus.send(command);
-        return swivel_can_bus.request(command, response, timeout_ms);
-      };
-  MotorActuator base_swivel(swivel_communicate, kBaseSwivelMotorId);
-  MotorActuator seat_swivel(swivel_communicate, kSeatSwivelMotorId);
+  // MotorCanBus registers its own receivers inside start(), so construct it
+  // before starting the bus, and let its start() bring up the shared CanBus (do
+  // not call can_bus.start() separately). The seat swivel talks through it.
+  // only the swivel's ids (V3 replies on 0x246, V2 on 0x146): 2 of the bus's 64 receiver slots
+  MotorCanBus swivel_can_bus(can_bus, {kSeatSwivelMotorId});
   const bool can_ok = swivel_can_bus.start();
+  // The swivel is built after the controller (its motion gate reads the
+  // controller); the controller's STOP reaches it through this pointer.
+  stem::SeatSwivel *seat_swivel_ptr = nullptr;
   if (!can_ok) {
     // Keep going: USB / OTA / core-dump access must not depend on the motors.
     logger.error("CAN bus failed to start; motor commands will fail until reboot");
@@ -722,9 +736,41 @@ extern "C" void app_main(void) {
       .can_bus = &can_bus,
       // a STOP must not queue behind a set-point nobody acknowledged
       .flush_pending_commands = [&can_bus]() { can_bus.flush_pending(); },
+      // one STOP stops the seat swivel too
+      .on_stop = [&seat_swivel_ptr]() {
+        if (seat_swivel_ptr != nullptr) {
+          seat_swivel_ptr->stop();
+        }
+      },
       .profile = profile, // restored after every seat-level pose move
       .log_level = espp::Logger::Verbosity::INFO,
   });
+
+  // Seat swivel (MyActuator, id 6). Moves nothing at boot: the protocol,
+  // direction and zero must be confirmed first (console Swivel panel / CLI).
+  // It may only move while the linkage may: not with the brakes engaged (the
+  // boot state) and not in measure mode.
+  stem::SeatSwivel seat_swivel({
+      .bus = swivel_can_bus,
+      .motor_id = kSeatSwivelMotorId,
+      .motion_allowed =
+          [&controller](std::string &why) {
+            if (controller.brakes_engaged()) {
+              why = "brakes engaged (release them first)";
+              return false;
+            }
+            if (controller.measuring()) {
+              why = "measure mode is on";
+              return false;
+            }
+            return true;
+          },
+      .log_level = espp::Logger::Verbosity::INFO,
+  });
+  seat_swivel_ptr = &seat_swivel;
+  if (can_ok) {
+    seat_swivel.probe();
+  }
 
   if (can_ok) {
     // Mode before the controlword: a fresh Eyou drive refuses the DS402 enable
@@ -841,6 +887,7 @@ extern "C" void app_main(void) {
          }
          tt_last_start = tt_start;
          // END TEMP(tick-timing)
+         seat_swivel.service(); // poll + guards (+ joystick rate streaming)
          std::unique_lock<std::mutex> lock(m);
          cv.wait_for(lock, 100ms);
          return false; // don't stop the task
@@ -854,7 +901,6 @@ extern "C" void app_main(void) {
   // RTPS: on_got_ip runs in the event loop, so it is brought up from this task.
   // Started after the motors exist because the subscribers command them.
   // --------------------------------------------------------------------------
-  SwivelJoystick swivel_joystick{.base = base_swivel, .seat = seat_swivel};
   std::unique_ptr<espp::RtpsParticipant> rtps_participant;
   std::unique_ptr<espp::Subscriber<rammp::XYTwist>> seat_xy_twist_subscriber;
   std::unique_ptr<espp::Subscriber<rammp::XYTwist>> swivel_xy_twist_subscriber;
@@ -898,7 +944,7 @@ extern "C" void app_main(void) {
                  .type_name = RAMMP_TYPE_XY_TWIST,
                  .reliability = espp::RtpsParticipant::Reliability::BEST_EFFORT,
                  .on_message = std::bind_front(&handle_swivel_xy_twist, std::ref(logger),
-                                               std::ref(swivel_joystick))});
+                                               std::ref(seat_swivel))});
          if (!swivel_xy_twist_subscriber->is_valid()) {
            logger.error("Failed to create RTPS subscriber for {}", kSwivelXyTwistTopic);
          }
@@ -1002,6 +1048,7 @@ extern "C" void app_main(void) {
                                       .log_level = espp::Logger::Verbosity::INFO});
   stem::StemModule stem_module({
       .controller = controller,
+      .swivel = &seat_swivel,
       .app = {.project = running.project_name,
               .version = running.version,
               .build = running.date + " " + running.time,
@@ -1274,15 +1321,16 @@ extern "C" void app_main(void) {
   // Console CLI
   // --------------------------------------------------------------------------
   static auto cli = std::make_unique<cli::Cli>(
-      make_cli_menu(controller, actuators, base_swivel, seat_swivel, can_bus));
+      make_cli_menu(controller, actuators, seat_swivel, can_bus));
   std::thread([cli_ptr = cli.get()] {
     espp::Cli input(*cli_ptr);
     input.Start();
   }).detach();
   logger.info("CLI ready: set <pair> <deg>, move <x> <y>, home, tilt <deg>, stop, get, status, "
               "release, reset_fault, zero <pair|all>, zero_align <pair|all>, save_zero, read_zero, "
-              "load_zero, check_zero, ik <x> <y>, ik_ref <x> <y>, set_base <deg>, "
-              "set_seat_swivel <deg>, get_base, get_seat_swivel, torque_limit <Nm>, "
+              "load_zero, check_zero, ik <x> <y>, ik_ref <x> <y>, swivel, swivel_move <deg> <speed>, "
+              "swivel_jog <deg>, swivel_stop, swivel_zero <here|keep>, swivel_dir <1|-1>, "
+              "swivel_protocol <2|3> <ok|force>, swivel_clear, torque_limit <Nm>, "
               "torque_limit_permille <n>, "
               "set_node_id <old> <new>, can, can_recover");
 

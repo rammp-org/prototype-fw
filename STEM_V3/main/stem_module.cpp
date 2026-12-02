@@ -33,7 +33,7 @@ StemModule::StemModule(const Config &config)
 espp::Dispatcher::ModuleInfo StemModule::module_info() {
   return {.name = "STEM Linkage",
           .app = "stem_console.html",
-          .description = "5-bar seat linkage: live pose, drag-to-move, pair control, telemetry",
+          .description = "5-bar seat linkage + seat swivel: 3D live pose, drag-to-move, pair control, telemetry",
           .protocol = "rammp.stem",
           .protocol_version = proto::kProtocolVersion};
 }
@@ -80,6 +80,26 @@ std::vector<uint8_t> StemModule::error_for(Msg request, Result result, const std
                            context + ": " + StemController::to_string(result));
 }
 
+std::vector<uint8_t> StemModule::swivel_error(Msg request, SeatSwivel::Result result) {
+  std::errc errc = std::errc::operation_not_permitted;
+  switch (result) {
+  case SeatSwivel::Result::OutOfLimits:
+    errc = std::errc::result_out_of_range;
+    break;
+  case SeatSwivel::Result::NoMotor:
+  case SeatSwivel::Result::CommFailed:
+    errc = std::errc::io_error;
+    break;
+  case SeatSwivel::Result::InvalidArgument:
+    errc = std::errc::invalid_argument;
+    break;
+  default:
+    break;
+  }
+  return proto::make_error(request, static_cast<uint32_t>(std::make_error_code(errc).value()),
+                           std::string("swivel: ") + SeatSwivel::to_string(result));
+}
+
 std::vector<uint8_t> StemModule::build_info(Transport transport) const {
   const auto &cfg = config_.controller.config();
   std::vector<uint8_t> payload;
@@ -120,6 +140,26 @@ std::vector<uint8_t> StemModule::build_info(Transport transport) const {
   proto::put_u16(payload, config_.controller.torque_limit());
   proto::put_u16(payload, cfg.max_torque_permille);
   proto::put_u32(payload, config_.controller.rated_torque_mnm());
+  // v5 swivel
+  if (config_.swivel != nullptr) {
+    const auto &sc = config_.swivel->config();
+    const auto snap = config_.swivel->snapshot();
+    payload.push_back(sc.motor_id);
+    proto::put_f32(payload, swivel::kSeatGearRatio);
+    proto::put_f32(payload, sc.min_deg);
+    proto::put_f32(payload, sc.max_deg);
+    proto::put_f32(payload, sc.default_speed_dps);
+    proto::put_f32(payload, sc.max_speed_dps);
+    proto::put_str(payload, std::string_view{snap.model.data()});
+    proto::put_u32(payload, snap.firmware_date);
+  } else {
+    payload.push_back(0);
+    for (int i = 0; i < 5; ++i) {
+      proto::put_f32(payload, 0.0f);
+    }
+    proto::put_str(payload, "");
+    proto::put_u32(payload, 0);
+  }
   return proto::build(Msg::Info, payload);
 }
 
@@ -199,6 +239,36 @@ std::vector<uint8_t> StemModule::build_state_frame(Msg type, const State &state,
     payload.push_back(motor.sensor_ok ? 1 : 0);
     proto::put_f32(payload, motor.sensor_torque_nm);
   }
+  // v5 swivel block (cached by SeatSwivel::service(); no CAN traffic here)
+  SeatSwivel::Snapshot sw{};
+  if (config_.swivel != nullptr) {
+    sw = config_.swivel->snapshot();
+  }
+  uint8_t swivel_flags = 0;
+  if (sw.answered)
+    swivel_flags |= proto::swivel_flags::kAnswered;
+  if (sw.zero_valid)
+    swivel_flags |= proto::swivel_flags::kZeroValid;
+  if (sw.moving)
+    swivel_flags |= proto::swivel_flags::kMoving;
+  if (sw.rate_mode)
+    swivel_flags |= proto::swivel_flags::kRateMode;
+  if (sw.saved_zero)
+    swivel_flags |= proto::swivel_flags::kSavedZero;
+  if (sw.probed)
+    swivel_flags |= proto::swivel_flags::kProbed;
+  payload.push_back(swivel_flags);
+  payload.push_back(static_cast<uint8_t>(sw.fault));
+  payload.push_back(static_cast<uint8_t>(sw.direction));
+  payload.push_back(static_cast<uint8_t>(sw.confirmed));
+  payload.push_back(static_cast<uint8_t>(sw.detected));
+  proto::put_f32(payload, sw.seat_deg);
+  proto::put_f32(payload, sw.target_deg);
+  proto::put_f32(payload, sw.saved_zero_seat_deg);
+  proto::put_f32(payload, static_cast<float>(sw.output_deg));
+  payload.push_back(static_cast<uint8_t>(sw.temperature_c));
+  proto::put_f32(payload, sw.current_a);
+  proto::put_f32(payload, sw.seat_speed_dps);
   return proto::build(type, payload);
 }
 
@@ -378,7 +448,68 @@ void StemModule::handle_frame(const espp::stream_frame::Frame &frame, Transport 
     break;
   }
 
+  case Msg::SwivelMove:
+  case Msg::SwivelJog: {
+    const auto value = proto::get_f32_at(payload, 0);
+    const auto speed = proto::get_f32_at(payload, 4);
+    if (payload.size() != 8 || !value || !speed) {
+      bad_args("SWIVEL_MOVE / SWIVEL_JOG need f32 degrees, f32 speed deg/s");
+      break;
+    }
+    if (config_.swivel == nullptr) {
+      send(swivel_error(request, SeatSwivel::Result::NoMotor));
+      break;
+    }
+    const auto result = request == Msg::SwivelMove ? config_.swivel->move_to(*value, *speed)
+                                                   : config_.swivel->jog(*value, *speed);
+    send(result == SeatSwivel::Result::Ok ? proto::make_ok(request, 0) : swivel_error(request, result));
+    break;
+  }
+
+  case Msg::SwivelZero: {
+    const auto mode = proto::get_u8_at(payload, 0);
+    if (payload.size() != 1 || !mode || *mode > 1) {
+      bad_args("SWIVEL_ZERO needs u8 mode (0 = here, 1 = keep saved)");
+      break;
+    }
+    if (config_.swivel == nullptr) {
+      send(swivel_error(request, SeatSwivel::Result::NoMotor));
+      break;
+    }
+    const auto result =
+        *mode == 0 ? config_.swivel->set_zero_here() : config_.swivel->keep_saved_zero();
+    send(result == SeatSwivel::Result::Ok ? proto::make_ok(request, 0) : swivel_error(request, result));
+    break;
+  }
+
+  case Msg::SwivelSetup: {
+    const auto what = proto::get_u8_at(payload, 0);
+    const auto value = proto::get_u8_at(payload, 1);
+    if (payload.size() != 2 || !what || !value || *what < 1 || *what > 3) {
+      bad_args("SWIVEL_SETUP needs u8 what (1 direction, 2 protocol, 3 clear fault), i8 value");
+      break;
+    }
+    if (config_.swivel == nullptr) {
+      send(swivel_error(request, SeatSwivel::Result::NoMotor));
+      break;
+    }
+    if (*what == 3) {
+      config_.swivel->clear_fault();
+      send(proto::make_ok(request, 0));
+      break;
+    }
+    const auto v = static_cast<int8_t>(*value);
+    const auto result = *what == 1
+                            ? config_.swivel->set_direction(v)
+                            : config_.swivel->confirm_protocol(static_cast<swivel::Protocol>(v));
+    send(result == SeatSwivel::Result::Ok ? proto::make_ok(request, 0) : swivel_error(request, result));
+    break;
+  }
+
   case Msg::ResetFault:
+    if (config_.swivel != nullptr) {
+      config_.swivel->clear_fault();
+    }
     reply_result(controller.reset_fault() ? Result::Ok : Result::ActuatorFailed,
                  "fault reset (a fault that comes straight back has its cause still present)");
     break;

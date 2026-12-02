@@ -29,3 +29,7 @@ flags=(-std=c++20 -Wall -Wextra -I ../main)
 "$out/operable_range"
 "$CXX" "${flags[@]}" -o "$out/level_trajectory" level_trajectory_host_test.cpp ../main/ik_5bar.cpp
 "$out/level_trajectory"
+# seat swivel: conversions + SeatSwivel against a simulated MyActuator (V2 and V3);
+# stubs/ stands in for espp's logger / NVS and the CAN adapter
+"$CXX" "${flags[@]}" -I stubs -o "$out/swivel" swivel_host_test.cpp ../main/seat_swivel.cpp
+"$out/swivel"

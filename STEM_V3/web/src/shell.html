@@ -1,0 +1,1622 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>STEM v3.1 · Seat Linkage + Swivel Console</title>
+<meta name="description" content="Drive the STEM 5-bar seat linkage and seat swivel over USB: 3D model of the v3.1 rig posed by the measured motor angles, target ghost, draggable swivel ring, to-scale 2D linkage drawing, per-motor torque. STEM module (7) over WebUSB or Web Serial. Built from web/src (npm run build)." />
+<style>
+/* Same look as base_linkage/web (light, follows the system dark mode). */
+:root{--bg:#e6e9ee;--panel:rgba(255,255,255,.9);--panel-solid:#fff;--panel-border:rgba(40,48,62,.16);--ink:#1d222b;--ink-2:#4d5563;--ink-3:#6f7785;
+  --accent:#d8792a;--accent-ink:#a9561a;--blue:#2f6fb5;--ok:#2f8f57;--bad:#c0392b;--warn:#a96f14;--shadow:0 6px 24px rgba(20,26,36,.10);
+  --btn:#f4f6f9;--btn-border:rgba(40,48,62,.28);--btn-hover:#e9edf3;--focus:#2f6fb5;--inset:#0f1418;
+  --link1:#e5484d;--link2:#f5d90a;--link3:#46c56b;--link4:#b46cf0;--seat:#6f8fb0;--ground:#7d8790}
+@media (prefers-color-scheme: dark){:root{--bg:#1a1d23;--panel:rgba(30,33,40,.92);--panel-solid:#1e2128;--panel-border:rgba(220,226,236,.14);--ink:#e8ebf0;--ink-2:#b3bac5;--ink-3:#8a919e;
+  --accent:#e5893a;--accent-ink:#f0a15e;--blue:#6f9ad8;--ok:#5cc184;--bad:#ef6b5e;--warn:#e0a84a;--shadow:0 6px 24px rgba(0,0,0,.35);
+  --btn:#2a2e37;--btn-border:rgba(220,226,236,.24);--btn-hover:#333844;--focus:#8fb3ea}}
+*{box-sizing:border-box}html,body{height:100%}
+[hidden]{display:none !important}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:hidden}
+.mono{font-family:ui-monospace,"SFMono-Regular",Consolas,monospace;font-variant-numeric:tabular-nums}
+.muted{color:var(--ink-3)}.good{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+.panel,.card{background:var(--panel);border:1px solid var(--panel-border);border-radius:8px;box-shadow:var(--shadow);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.card{padding:12px 14px}
+.card h2{margin:0 0 10px;font-size:13px;font-weight:650;letter-spacing:.02em;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.card h2 .sub,.sub{font-weight:400;font-size:12px;color:var(--ink-3)}
+/* ---- controls: large, high contrast, obvious state ---- */
+button{font:inherit;font-size:14px;font-weight:550;min-height:36px;padding:6px 14px;border-radius:6px;border:1px solid var(--btn-border);background:var(--btn);color:var(--ink);cursor:pointer;white-space:nowrap;transition:background .12s,border-color .12s}
+button:hover:not(:disabled){border-color:var(--accent);background:var(--btn-hover)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--focus);outline-offset:1px}
+button:disabled{opacity:.38;cursor:not-allowed}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.primary:hover:not(:disabled){background:var(--accent-ink);border-color:var(--accent-ink)}
+button.danger{background:var(--bad);border-color:var(--bad);color:#fff}
+button.danger:hover:not(:disabled){filter:brightness(.92);background:var(--bad)}
+button.big{min-height:44px;font-size:15px;padding:8px 20px}
+button[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+input,select{font:inherit;font-size:14px;color:var(--ink);background:var(--panel-solid);border:1px solid var(--btn-border);border-radius:6px;min-height:36px;padding:4px 8px}
+input[type=number]{width:84px;font-variant-numeric:tabular-nums}
+input[type=checkbox]{width:18px;height:18px;min-height:0;accent-color:var(--accent);vertical-align:-3px;margin:0 6px 0 0}
+input[type=range]{accent-color:var(--accent);min-height:0;padding:0;border:0;background:none;height:28px}
+label.inline,label.ck{display:inline-flex;align-items:center;gap:6px;color:var(--ink-2);white-space:nowrap}
+label.ck{min-height:36px;cursor:pointer}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.row + .row{margin-top:8px}
+.grow{flex:1}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-variant-numeric:tabular-nums}.kv .k{color:var(--ink-3)}
+/* status pill */
+.status-pill{font-size:12px;padding:4px 11px;border-radius:12px;background:rgba(127,127,127,.18);color:var(--ink-2);font-weight:650}
+.status-pill.ok{background:rgba(47,143,87,.16);color:var(--ok)}.status-pill.err{background:rgba(192,57,43,.16);color:var(--bad)}.status-pill.busy{background:rgba(183,121,31,.16);color:var(--warn)}
+/* ---- page 1: 3D in the middle, controls either side ---- */
+#page1{position:relative;height:100vh;min-height:720px}
+#bar{position:absolute;top:10px;left:10px;right:10px;padding:8px 12px;display:flex;flex-direction:column;gap:4px;z-index:3}
+#bar .line{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#bar h1{margin:0 6px 0 0;font-size:16px;font-weight:650;white-space:nowrap}
+#bar .line.sub{gap:16px;font-size:12px;color:var(--ink-3)}
+#stopBtn{margin-left:auto;font-size:17px;font-weight:800;letter-spacing:.06em;min-height:48px;padding:8px 34px;background:var(--bad);border-color:var(--bad);color:#fff}
+#stopBtn:hover:not(:disabled){filter:brightness(.92);background:var(--bad)}
+#stopBtn:disabled{opacity:.4}
+.col{position:absolute;top:var(--top,112px);bottom:10px;width:var(--colw,400px);overflow:auto;display:flex;flex-direction:column;gap:10px;z-index:2}
+#colL{left:10px}#colR{right:10px}
+#stage3d{position:absolute;top:var(--top,112px);bottom:0;left:calc(var(--colw,400px) + 20px);right:calc(var(--colw,400px) + 20px)}
+#stage3d canvas{display:block;width:100%;height:100%;touch-action:none}
+#loading3d{position:absolute;inset:0;display:grid;place-items:center;color:var(--ink-3);font-size:15px}
+#views{position:absolute;left:calc(var(--colw,400px) + 20px);right:calc(var(--colw,400px) + 20px);bottom:10px;padding:8px 10px;display:flex;flex-direction:column;gap:6px;z-index:2}
+#views .row{gap:6px}
+#views button{min-height:34px;font-size:13px;padding:5px 12px}
+#legend{font-size:12px;color:var(--ink-3);display:flex;gap:14px;flex-wrap:wrap}
+#legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-2px}
+@media (max-width:1250px){:root{--colw:340px}}
+/* seat position card: 2D drawing (dark inset, the drawing's own colours) */
+svg#canvas{display:block;width:100%;height:auto;max-height:36vh;background:var(--inset);border-radius:6px;touch-action:none;cursor:crosshair;user-select:none}
+#targetLine{margin-top:8px;font-size:13px;font-variant-numeric:tabular-nums;line-height:1.5}
+#unsupported{display:none;position:absolute;top:120px;left:50%;transform:translateX(-50%);z-index:5;background:var(--bad);color:#fff;border-radius:8px;padding:12px 16px}
+/* seat swivel card */
+#swivelPanel.fault{border-color:var(--bad);box-shadow:0 0 0 2px var(--bad) inset,var(--shadow)}
+#swStatus{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;padding:6px 8px;border-radius:6px;background:rgba(127,127,127,.10)}
+.swsetup{border:2px dashed var(--warn);border-radius:8px;padding:10px;margin-top:10px;display:flex;flex-direction:column;gap:10px}
+.swsetup .step{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.swsetup .n{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--warn);color:#fff;font-weight:700;font-size:13px}
+.swsetup .done{color:var(--ok);font-weight:600}
+.swsetup .lbl{font-weight:600}
+#swTarget{width:100%}
+.swread{display:flex;justify-content:space-between;font-size:12px;color:var(--ink-3);margin-top:-4px}
+.jog{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:8px}
+.jog button{padding:6px 4px}
+/* ---- page 2: everything else ---- */
+#page2{padding:10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(520px,1fr));gap:10px;align-items:start;border-top:1px solid var(--panel-border)}
+#page2 .head{grid-column:1/-1;display:flex;align-items:center;gap:10px}
+#page2 .head h2{margin:0;font-size:16px}
+.card.wide{grid-column:span 1}
+.card h2 .muted{font-weight:400;font-size:12px}
+/* generated content (pairs, torques, motors, captures) */
+.pairs{display:grid;grid-template-columns:auto auto 90px auto auto auto;gap:8px 10px;align-items:center;font-variant-numeric:tabular-nums}
+.pairs .name{font-weight:650;font-size:13px}.pairs .val{min-width:64px;text-align:right}.pairs input{width:76px}
+.pairs button{min-height:34px;padding:4px 9px;font-size:13px}
+#page2 .card{overflow-x:auto}
+.torques{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.tpair{border:1px solid var(--panel-border);border-radius:6px;padding:8px 10px;background:rgba(127,127,127,.06)}
+.tpair .pname{font-size:12px;color:var(--ink-3);margin-bottom:4px;font-weight:600}
+.tgrid{display:grid;grid-template-columns:auto 1fr 1fr;gap:2px 10px;font-variant-numeric:tabular-nums;align-items:baseline}
+.tgrid .h{font-size:11px;color:var(--ink-3);text-align:right}.tgrid .id{font-weight:650}.tgrid .v{text-align:right;font-size:15px}
+.tgrid .axis{color:var(--ink-3);font-size:12px;border-top:1px dotted var(--panel-border);padding-top:2px}.tgrid .axis.v{font-size:12px}
+#measurePanel.on{border-color:var(--warn);box-shadow:0 0 0 2px var(--warn) inset,var(--shadow)}
+.mpill{padding:3px 10px;border-radius:12px;font-size:12px;font-weight:650;background:rgba(127,127,127,.16);color:var(--ink-3)}.mpill.on{background:rgba(183,121,31,.18);color:var(--warn)}
+#trend{display:block;width:100%;height:190px;background:var(--inset);border-radius:6px;margin-top:10px}
+.tlegend{display:flex;gap:14px;justify-content:center;font-size:12px;color:var(--ink-3);margin-top:4px;flex-wrap:wrap}
+.tlegend i{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin-right:5px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:13px}
+th,td{text-align:right;padding:5px 6px;border-bottom:1px solid var(--panel-border);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+th:first-child,td:first-child{text-align:left}th{color:var(--ink-3);font-weight:600}
+td.bad{color:var(--bad)}td.warn{color:var(--warn)}
+#log{height:200px;overflow-y:auto;font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;background:rgba(127,127,127,.08);border-radius:6px;padding:6px 8px}
+#log .t{color:var(--ink-3)}#log .err{color:var(--bad)}#log .warn{color:var(--warn)}#log .ok{color:var(--ok)}#log .sys{color:var(--ink-2)}#log .tx{color:var(--blue)}
+a.pill{display:inline-flex;align-items:center;min-height:34px;text-decoration:none;color:var(--ink);background:var(--btn);border:1px solid var(--btn-border);padding:4px 12px;border-radius:6px;font-size:13px}
+a.pill:hover{border-color:var(--accent)}
+#balPanel{margin-top:12px;padding-top:10px;border-top:1px solid var(--panel-border)}
+#balPanel h2{margin-bottom:8px}
+</style>
+</head>
+<body>
+<div id="page1">
+  <div id="stage3d"><div id="loading3d">loading the 3D model…</div></div>
+
+  <section id="bar" class="panel">
+    <div class="line">
+      <h1>STEM v3.1 · Seat</h1><span id="status" class="status-pill">idle</span>
+      <button id="connectUsbBtn" class="primary">Connect (WebUSB)</button>
+      <button id="connectSerialBtn">Connect (Web Serial)</button>
+      <button id="disconnectBtn" disabled>Disconnect</button>
+      <label class="ck" title="List every USB device, not only this project's"><input type="checkbox" id="anyDevice" />any device</label>
+      <button id="releaseBtn" disabled title="Toggle: release the brakes (drives on, holding the seat) / engage them (stop, drives off, nothing moves)">Release brakes</button>
+      <button id="resetFaultBtn" disabled title="Clear the DS402 fault of every faulted motor and re-enable its pair (CLI reset_fault)">Reset fault</button>
+      <label class="inline" for="torqueInput"><span id="torqueUnit">torque limit Nm</span></label><input id="torqueInput" type="number" step="0.1" min="0" value="" />
+      <button id="torqueBtn" disabled>Apply</button>
+      <button id="stopBtn" disabled title="Stop the linkage AND the swivel, holding where they are (Esc)">STOP</button>
+    </div>
+    <div class="line sub">
+      <span><span class="muted">device</span> <span id="devName">not connected</span></span>
+      <span id="motion" class="muted">–</span>
+      <span id="torqueNow" class="muted">limit –</span>
+      <span id="telemAge"></span>
+      <span class="muted">Esc = STOP · scroll down for torque, motors, measure, tour, log</span>
+    </div>
+  </section>
+  <div id="unsupported">This browser supports neither WebUSB nor Web Serial. Use Chrome or Edge.</div>
+
+  <div id="colL" class="col">
+    <div class="card">
+      <h2>Seat position <span class="sub">drag the seat axis in the drawing · mm from CAD home</span></h2>
+      <svg id="canvas" viewBox="-200 -700 660 800" preserveAspectRatio="xMidYMid meet" aria-label="5-bar linkage drawing, to scale"></svg>
+      <div class="row" style="margin-top:10px">
+        <label class="inline">x <input id="xInput" type="number" step="1" value="0" /></label>
+        <label class="inline">y <input id="yInput" type="number" step="1" value="0" /></label>
+        <label class="inline">rpm <input id="rpmInput" type="number" step="0.5" min="0" value="2" style="width:70px" /></label>
+      </div>
+      <div class="row">
+        <button id="moveBtn" class="primary big grow" disabled>Move to target</button>
+        <button id="homeBtn" class="big" disabled>Home</button>
+      </div>
+      <div class="row">
+        <label class="ck"><input type="checkbox" id="moveOnRelease" checked />move on release</label>
+        <label class="ck"><input type="checkbox" id="liveDrag" />live drag</label>
+      </div>
+      <div id="targetLine"><span id="targetStatus">–</span><br /><span class="muted">now</span> <span id="poseRel">–</span></div>
+    </div>
+    <div class="card">
+      <h2>Seat tilt <span class="sub">+ = front up</span></h2>
+      <div class="row">
+        <input id="tiltInput" type="number" step="1" value="0" />°
+        <button id="tiltBtn" disabled>Apply tilt</button>
+        <span id="tiltNow" class="muted">device: –</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="colR" class="col">
+    <div class="card" id="swivelPanel">
+      <h2>Seat swivel <span class="sub">MyActuator id 6 · + = seat turns left</span></h2>
+      <div id="swStatus" class="muted">not connected</div>
+      <div id="swSetup" class="swsetup" hidden>
+        <div class="step" id="swStepProto"><span class="n">1</span><span class="lbl">Protocol</span> <span id="swProtoText">–</span>
+          <button id="swProtoV2" title="The swivel's driver speaks MyActuator protocol V2 (motor-shaft units)">It is V2</button>
+          <button id="swProtoV3" title="The swivel's driver speaks MyActuator protocol V3 (output-shaft units)">It is V3</button></div>
+        <div class="step" id="swStepDir"><span class="n">2</span><span class="lbl">Direction</span>
+          <button id="swDirJog" title="Turn the seat 2° in the motor's + direction">Jog +2°</button>
+          <span>then the seat turned</span><button id="swDirLeft">Left</button><button id="swDirRight">Right</button> <span id="swDirText" class="muted"></span></div>
+        <div class="step" id="swStepZero"><span class="n">3</span><span class="lbl">Zero</span><span class="muted">(every boot)</span>
+          <button id="swZeroHere" title="The seat faces straight forward now">Seat faces forward: zero here</button>
+          <button id="swZeroKeep" title="Use the zero saved before; check the 3D view matches the real seat first">Keep saved zero</button> <span id="swZeroText" class="muted"></span></div>
+      </div>
+      <div style="margin-top:12px">
+        <input type="range" id="swTarget" min="-90" max="90" step="1" value="0" aria-label="swivel target" />
+        <div class="swread"><span>right −90°</span><span>front 0°</span><span>left +90°</span></div>
+      </div>
+      <div class="row">
+        <label class="inline">target <input type="number" id="swTargetNum" min="-90" max="90" step="1" value="0" style="width:76px" />°</label>
+        <label class="inline">speed <input type="number" id="swSpeed" min="1" max="30" step="1" value="10" style="width:64px" />°/s</label>
+      </div>
+      <div class="row"><button id="swGo" class="primary big grow" disabled>Go to target</button></div>
+      <div class="jog">
+        <button data-swjog="-10" disabled>−10°</button><button data-swjog="-2" disabled>−2°</button>
+        <button id="swFront" disabled title="Target 0° (seat facing forward)">Front</button>
+        <button data-swjog="2" disabled>+2°</button><button data-swjog="10" disabled>+10°</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <label class="ck"><input type="checkbox" id="swGoOnRelease" />go when the ring is released</label>
+        <button id="swClear" disabled hidden class="danger">Clear fault</button>
+      </div>
+    </div>
+  </div>
+
+  <section id="views" class="panel">
+    <div class="row">
+      <button data-view3d="iso" title="Three-quarter view">Iso</button>
+      <button data-view3d="side" title="From the side (the linkage plane)">Side</button>
+      <button data-view3d="front" title="From the front">Front</button>
+      <button data-view3d="top" title="From above (swivel)">Top</button>
+      <label class="ck"><input type="checkbox" id="show3dSeat" checked />seat</label>
+    </div>
+    <div id="legend">
+      <span><i style="background:#d8792a"></i>measured (grey: no live reading)</span>
+      <span><i style="background:#4aa8ff;opacity:.6"></i>target</span>
+      <span><i style="background:#f85149;opacity:.6"></i>refused</span>
+      <span>drag the blue ring to aim the swivel · arrows: dark = seat now, blue = target, grey = chair front</span>
+    </div>
+  </section>
+</div>
+
+<section id="page2" aria-label="Details">
+  <div class="head"><h2>Details</h2><span class="sub">torque, pairs, motors, measure mode, data tour, device</span><span class="grow"></span><button onclick="window.scrollTo({top:0,behavior:'smooth'})">▴ Controls</button></div>
+  <div class="card">
+    <h2>Torque <span class="muted">Nm · motor = 0x6077 (motor side) · sensor = 0x27BD (output)</span></h2>
+    <div class="torques" id="torques"></div>
+  </div>
+  <div class="card">
+    <h2>Actuator pairs <span class="muted">measured, deg</span></h2>
+    <div class="pairs" id="pairs"></div>
+    <div class="row" style="margin-top:12px">
+      <button id="zeroAllBtn" disabled>Zero all (no align)</button>
+      <button id="zeroAlignAllBtn" disabled>Zero-align all</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Motors</h2>
+    <table>
+      <colgroup><col style="width:12%"><col style="width:30%"><col style="width:14%"><col style="width:22%"><col style="width:22%"></colgroup>
+      <thead><tr><th>motor</th><th>DS402 state</th><th>error</th><th>position °</th><th>velocity °/s</th></tr></thead>
+      <tbody id="motors"></tbody>
+    </table>
+    <div class="row" style="margin-top:10px">
+      <label class="ck"><input type="checkbox" id="stream" checked />stream</label>
+      <label class="inline">period ms <input id="periodInput" type="number" min="50" max="5000" step="50" value="200" /></label>
+    </div>
+    <div class="kv" style="margin-top:8px">
+      <span class="k">CAN</span><span id="canState">–</span>
+      <span class="k">CAN errors</span><span id="canCounters">–</span>
+    </div>
+  </div>
+  <div class="card wide" id="measurePanel">
+        <h2>Measure mode <span class="muted" style="text-transform:none;letter-spacing:0">— brakes hold the pose, output sensors read the load</span></h2>
+        <div class="row">
+          <button id="measureBtn" disabled>Enter measure mode</button>
+          <label class="inline muted">drive mode while measuring
+            <select id="measureMode"><option value="13">13 · force control (CSF)</option><option value="1">1 · profile position</option></select></label>
+          <span id="measureState" class="mpill">off</span>
+        </div>
+        <canvas id="trend" width="800" height="190"></canvas>
+        <div class="tlegend"><span><i style="background:var(--link1)"></i>M1_Seat axis</span><span><i style="background:var(--link2)"></i>M2_Seat axis</span><span><i style="background:var(--link4)"></i>M3_Seat axis</span><span>sensor Nm (primary − secondary), last 30 s</span></div>
+        <div class="row" style="margin-top:10px">
+          <button id="captureBtn" disabled>Capture (1 s average)</button>
+          <button id="copyCsvBtn" disabled>Copy CSV</button>
+          <button id="clearCapBtn" disabled>Clear</button>
+        </div>
+        <table id="captures" style="margin-top:8px; display:none">
+          <thead><tr><th>#</th><th>x_rel</th><th>y_rel</th><th>tilt °</th><th>M1_Seat Nm</th><th>M2_Seat Nm</th><th>M3_Seat Nm</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+  <div class="card wide" id="tourPanel">
+        <h2>Data tour <span class="muted" style="text-transform:none;letter-spacing:0">— home → full up → full fwd → full rear → full down → home, logging every telemetry frame</span></h2>
+        <div class="row">
+          <button id="tourBtn" class="primary" disabled>Run tour</button>
+          <label class="inline">dwell s <input id="tourDwell" type="number" min="0" max="30" step="1" value="4" style="width:70px" /></label>
+          <label class="inline">log every ms <input id="tourPeriod" type="number" min="50" max="1000" step="50" value="100" style="width:80px" /></label>
+          <button id="tourExportBtn" disabled>Export CSV</button>
+          <span id="tourStatus" class="muted">idle</span>
+        </div>
+        <div id="tourStops" class="muted" style="text-align:center; font-size:12px; margin-top:6px"></div>
+
+        <div id="balPanel" style="margin-top:12px; padding-top:10px; border-top:1px solid var(--line)">
+          <h2>Pair balance <span class="muted" style="text-transform:none;letter-spacing:0">— temporary: step one motor until its pair stops fighting, then re-zero it there. Brakes released, idle.</span></h2>
+          <div class="row">
+            <label class="inline">motor <select id="balMotor"></select></label>
+            <label class="inline">step ° <input id="balStep" type="number" min="0.005" max="0.1" step="0.005" value="0.05" style="width:80px" /></label>
+            <label class="inline">target |fight| Nm <input id="balTarget" type="number" min="0.1" max="5" step="0.1" value="0.5" style="width:70px" /></label>
+          </div>
+          <div class="row">
+            <button id="balMeasure">Measure</button>
+            <button id="balMinus">Step −</button>
+            <button id="balPlus">Step +</button>
+            <button id="balAuto" class="primary">Auto to target</button>
+            <button id="balClear">Clear red flag</button>
+            <button id="balZero" class="danger">Set zero here</button>
+            <button id="balExport">Export steps CSV</button>
+          </div>
+          <div id="balStatus" class="muted" style="text-align:center; margin-top:6px">not measured</div>
+          <table id="balTable" style="margin:6px auto 0; border-collapse:collapse; font-size:12px">
+            <thead><tr><th style="padding:2px 10px">pair</th><th style="padding:2px 10px">load Nm</th><th style="padding:2px 10px">fight Nm (before → after)</th><th style="padding:2px 10px">primary / secondary Nm</th><th style="padding:2px 10px">encoder mismatch °</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+  <div class="card">
+    <h2>Device &amp; log</h2>
+    <div class="kv">
+      <span class="k">firmware</span><span><span id="devFw">–</span> <span class="muted">· built <span id="devBuild">–</span> · IDF <span id="devIdf">–</span></span></span>
+      <span class="k">modules</span><span id="devModules">–</span>
+    </div>
+    <div class="row" style="margin:10px 0">
+      <a class="pill" href="dispatcher_hub.html" target="_blank" rel="noopener">Device Hub</a>
+      <a class="pill" href="ota_console.html" target="_blank" rel="noopener">OTA console</a>
+      <a class="pill" href="coredump_console.html" target="_blank" rel="noopener">Core dump console</a>
+    </div>
+    <div id="log"></div>
+  </div>
+</section>
+
+  <script id="sceneData" type="application/json">__SCENE__</script>
+  <script id="meshData" type="text/plain">__MESH__</script>
+  <script>
+    "use strict";
+    // ======================= stream_frame v2 (see espp stream_frame) =======================
+    const DEFAULT_VID = 0x1209, VENDOR_CLASS = 0xFF;
+    const MAGIC0 = 0x54, MAGIC1 = 0x4F, HEADER_SIZE = 9, CRC_SIZE = 4, CORRELATION_SIZE = 2;
+    const MAX_PAYLOAD = 4096, MAX_FRAME = HEADER_SIZE + CORRELATION_SIZE + MAX_PAYLOAD + CRC_SIZE;
+    const FLAGS_VERSION = 1, FLAGS_REQUEST = (FLAGS_VERSION << 4), FLAGS_REPLY_BIT = 0x01, FLAG_CORRELATION = 0x02;
+    const MODULE_DISCOVERY = 0xFF, T_LIST_MODULES = 0x00;
+
+    // ======================= STEM protocol (main/stem_protocol.hpp) =======================
+    const MODULE = 7, PROTOCOL_VERSION = 5;
+    const T = { GET_INFO: 0x10, GET_STATE: 0x11, MOVE_TO: 0x12, SET_PAIR: 0x13, HOME: 0x14, STOP: 0x15,
+                RELEASE: 0x16, ZERO: 0x17, SET_STREAMING: 0x18, SOLVE_IK: 0x19, SET_SEAT_TILT: 0x1A, SET_TORQUE_LIMIT: 0x1B, RESET_FAULT: 0x1C, SET_MEASURE: 0x1D, ENGAGE: 0x1E, NUDGE: 0x1F, SET_MOTOR_ZERO: 0x20,
+                SWIVEL_MOVE: 0x21, SWIVEL_JOG: 0x22, SWIVEL_ZERO: 0x23, SWIVEL_SETUP: 0x24,
+                OK: 0x81, ERROR: 0x82, INFO: 0x90, STATE: 0x91, MOVED: 0x92, IK_RESULT: 0x93, TELEMETRY: 0x94, NUDGE_RESULT: 0x95 };
+    const REQ_NAME = {}; for (const [k, v] of Object.entries(T)) REQ_NAME[v] = k;
+    const FLAG = { STREAMING: 1, TARGET_VALID: 2, POSE_VALID: 4, MOTORS_OK: 8, CAN_OK: 16, CAN_BUS_OFF: 32, MEASURING: 64, BRAKES: 128 };
+    // v2 CAN block: the controller's TWAI error state (stem_protocol.hpp can_state::)
+    const CAN_STATE = { 0: "not started", 1: "error active", 2: "error warning", 3: "error passive", 4: "BUS OFF", 255: "?" };
+    const PAIR_NAMES = ["M1_Seat", "M2_Seat", "M3_Seat"], ALL_PAIRS = 0xFF;
+    const DISCOVERY_TIMEOUT_MS = 800;
+
+    const els = {};
+    for (const id of ["status","connectUsbBtn","connectSerialBtn","disconnectBtn","anyDevice","unsupported","canvas",
+      "poseRel","targetStatus","motion","torques","log","xInput","yInput","rpmInput","moveBtn",
+      "homeBtn","stopBtn","moveOnRelease","liveDrag","pairs","zeroAllBtn","zeroAlignAllBtn","releaseBtn","resetFaultBtn","tiltInput","tiltBtn","tiltNow","motors","stream","periodInput",
+      "telemAge","devName","devFw","devBuild","devIdf","devModules","torqueInput","torqueBtn","torqueNow","torqueUnit","canState","canCounters","tourBtn","tourDwell","tourPeriod","tourExportBtn","tourStatus","tourStops",
+      "swivelPanel","swStatus","swSetup","swStepProto","swStepDir","swStepZero","swProtoText","swProtoV2","swProtoV3","swDirJog","swDirLeft","swDirRight","swDirText","swZeroHere","swZeroKeep","swZeroText","swTarget","swTargetNum","swSpeed","swGo","swFront","swGoOnRelease","swClear",
+      "balMotor","balStep","balTarget","balMeasure","balMinus","balPlus","balAuto","balClear","balZero","balExport","balStatus","balTable","measurePanel","measureBtn","measureMode","measureState","trend","captureBtn","copyCsvBtn","clearCapBtn","captures"]) els[id] = document.getElementById(id);
+
+    function logLine(cls, text) {
+      const line = document.createElement("div");
+      const t = document.createElement("span"); t.className = "t"; t.textContent = new Date().toLocaleTimeString() + " ";
+      const b = document.createElement("span"); b.className = cls; b.textContent = text;
+      line.appendChild(t); line.appendChild(b); els.log.appendChild(line);
+      while (els.log.childNodes.length > 400) els.log.removeChild(els.log.firstChild);
+      els.log.scrollTop = els.log.scrollHeight;
+    }
+    function setStatus(state, text) { els.status.className = "status-pill" + (state ? " " + state : ""); els.status.textContent = text; }
+
+    // ---- CRC-32 (zlib), golden crc32("123456789") === 0xCBF43926 ----
+    const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let i=0;i<256;i++){ let c=i; for(let k=0;k<8;k++) c=(c&1)?((c>>>1)^0xEDB88320):(c>>>1); t[i]=c>>>0; } return t; })();
+    function crc32(bytes) { let c=0xFFFFFFFF; for (let i=0;i<bytes.length;i++) c=CRC_TABLE[(c^bytes[i])&0xFF]^(c>>>8); return (~c)>>>0; }
+    if (crc32(new TextEncoder().encode("123456789")) !== 0xCBF43926) throw new Error("CRC-32 self-test failed");
+
+    // Reply-typed messages (high bit set) carry the frame reply flag, like the C++ build().
+    function buildFrame(type, payload, module = MODULE) {
+      payload = payload || new Uint8Array(0);
+      const frame = new Uint8Array(HEADER_SIZE + payload.length + CRC_SIZE);
+      const view = new DataView(frame.buffer);
+      view.setUint16(0, 0x4F54, true);
+      frame[2] = FLAGS_REQUEST | ((type & 0x80) ? FLAGS_REPLY_BIT : 0);
+      frame[3] = module; frame[4] = type;
+      view.setUint32(5, payload.length, true);
+      frame.set(payload, HEADER_SIZE);
+      view.setUint32(HEADER_SIZE + payload.length, crc32(frame.subarray(0, HEADER_SIZE + payload.length)), true);
+      return frame;
+    }
+
+    class StreamParser {
+      constructor() { this.buf = new Uint8Array(0); }
+      reset() { this.buf = new Uint8Array(0); }
+      feed(chunk) {
+        const merged = new Uint8Array(this.buf.length + chunk.length);
+        merged.set(this.buf, 0); merged.set(chunk, this.buf.length);
+        const frames = []; let pos = 0;
+        for (;;) {
+          while (pos < merged.length && !(merged[pos] === MAGIC0 && (pos + 1 >= merged.length || merged[pos + 1] === MAGIC1))) pos++;
+          if (merged.length - pos < 3) break;
+          const flags = merged[pos + 2];
+          const ext = (flags & FLAG_CORRELATION) ? CORRELATION_SIZE : 0;
+          const headerSize = HEADER_SIZE + ext;
+          if (merged.length - pos < headerSize) break;
+          const view = new DataView(merged.buffer, merged.byteOffset + pos);
+          const len = view.getUint32(5 + ext, true);
+          if (len > MAX_PAYLOAD) { pos++; continue; }
+          const total = headerSize + len + CRC_SIZE;
+          if (merged.length - pos < total) break;
+          const expected = view.getUint32(headerSize + len, true);
+          if (crc32(merged.subarray(pos, pos + headerSize + len)) !== expected) { pos++; continue; }
+          frames.push({ module: merged[pos + 3], type: merged[pos + 4], reply: (flags & FLAGS_REPLY_BIT) !== 0,
+                        payload: merged.slice(pos + headerSize, pos + headerSize + len) });
+          pos += total;
+        }
+        this.buf = merged.slice(pos);
+        return frames;
+      }
+    }
+    const parser = new StreamParser();
+
+    function parseDiscovery(payload) {
+      let i = 0;
+      const need = (n) => { if (i + n > payload.length) throw new Error("truncated discovery payload"); };
+      const u8 = () => { need(1); return payload[i++]; };
+      const str = () => { const n = u8(); need(n); const s = new TextDecoder().decode(payload.subarray(i, i + n)); i += n; return s; };
+      const version = u8(); u8();
+      const device = str(), fw = str();
+      const count = u8();
+      const modules = [];
+      for (let m = 0; m < count; m++) modules.push({ id: u8(), name: str(), app: str(), desc: str() });
+      return { version, device, fw, modules };
+    }
+
+    // ======================= Transports (WebUSB + Web Serial) =======================
+    let transport = null;
+    async function requestUsbDevice(anyDevice) {
+      const showAll = { filters: [{}] };
+      const vidOnly = { filters: [{ vendorId: DEFAULT_VID }] };
+      try { return await navigator.usb.requestDevice(anyDevice ? showAll : vidOnly); }
+      catch (e) { if (anyDevice && e && e.name === "TypeError") return await navigator.usb.requestDevice(vidOnly); throw e; }
+    }
+    class UsbTransport {
+      constructor() { this.device=null; this.iface=null; this.epIn=null; this.epOut=null; this.reading=false; }
+      async open(anyDevice) {
+        this.device = await requestUsbDevice(anyDevice);
+        await this.device.open();
+        if (this.device.configuration === null) await this.device.selectConfiguration(1);
+        const config = this.device.configuration; if (!config) throw new Error("no active USB configuration");
+        let found = null;
+        for (const itf of config.interfaces) { for (const alt of itf.alternates) {
+          if (alt.interfaceClass !== VENDOR_CLASS) continue;
+          let inEp=null, outEp=null;
+          for (const ep of alt.endpoints) { if (ep.type!=="bulk") continue; if (ep.direction==="in"&&!inEp) inEp=ep; else if (ep.direction==="out"&&!outEp) outEp=ep; }
+          if (inEp && outEp) { found = { itf: itf.interfaceNumber, alt: alt.alternateSetting, inEp, outEp }; break; }
+        } if (found) break; }
+        if (!found) throw new Error("no vendor-specific (0xFF) interface with a bulk IN+OUT endpoint pair was found");
+        await this.device.claimInterface(found.itf);
+        if (found.alt !== 0) await this.device.selectAlternateInterface(found.itf, found.alt);
+        this.iface = found.itf; this.epIn = found.inEp.endpointNumber; this.epOut = found.outEp.endpointNumber;
+      }
+      describe() { const d=this.device; return (d.productName||"USB device")+" ("+d.vendorId.toString(16).padStart(4,"0")+":"+d.productId.toString(16).padStart(4,"0")+") [WebUSB]"; }
+      async send(bytes) {
+        let sent = 0;
+        while (sent < bytes.length) {
+          const out = await this.device.transferOut(this.epOut, sent === 0 ? bytes : bytes.subarray(sent));
+          if (out.status === "stall") { try { await this.device.clearHalt("out", this.epOut); } catch(_){} throw new Error("OUT endpoint stalled"); }
+          if (out.status !== "ok") throw new Error("OUT transfer status: " + out.status);
+          const n = out.bytesWritten || 0; if (n === 0) throw new Error("OUT transfer made no progress"); sent += n;
+        }
+      }
+      async readLoop(onData) {
+        this.reading = true;
+        while (this.reading && this.device) {
+          let result;
+          try { result = await this.device.transferIn(this.epIn, MAX_FRAME); } catch(e) { if (this.reading) throw e; return; }
+          if (!this.reading) return;
+          if (result.status === "stall") { try { await this.device.clearHalt("in", this.epIn); } catch(_){} continue; }
+          if (result.data && result.data.byteLength) onData(new Uint8Array(result.data.buffer, result.data.byteOffset, result.data.byteLength));
+        }
+      }
+      async close() { this.reading = false; if (this.device) { if (this.iface !== null) { try { await this.device.releaseInterface(this.iface); } catch(_){} } try { await this.device.close(); } catch(_){} } this.device = null; }
+    }
+    class SerialTransport {
+      constructor() { this.port=null; this.reader=null; this.writer=null; this.reading=false; }
+      async open() { this.port = await navigator.serial.requestPort(); await this.port.open({ baudRate: 115200 }); this.writer = this.port.writable.getWriter(); }
+      describe() { const info = this.port.getInfo ? this.port.getInfo() : {}; let id = "Serial port"; if (info && info.usbVendorId != null) id = "USB serial ("+info.usbVendorId.toString(16).padStart(4,"0")+":"+(info.usbProductId||0).toString(16).padStart(4,"0")+")"; return id + " [Web Serial]"; }
+      async send(bytes) { await this.writer.write(bytes); }
+      async readLoop(onData) {
+        this.reading = true; this.reader = this.port.readable.getReader();
+        try { while (this.reading) { const { value, done } = await this.reader.read(); if (done) { if (this.reading) throw new Error("serial connection closed (EOF)"); break; } if (value && value.length) onData(new Uint8Array(value.buffer, value.byteOffset, value.byteLength)); } }
+        finally { try { this.reader.releaseLock(); } catch(_){} this.reader = null; }
+      }
+      async close() {
+        this.reading = false;
+        if (this.reader) { try { await this.reader.cancel(); } catch(_){} try { this.reader.releaseLock(); } catch(_){} this.reader = null; }
+        if (this.writer) { try { await this.writer.close(); } catch(_){} try { this.writer.releaseLock(); } catch(_){} this.writer = null; }
+        if (this.port) { try { await this.port.close(); } catch(_){} this.port = null; }
+      }
+    }
+
+    // ======================= Kinematics (mirror of main/ik_5bar.cpp) =======================
+    // Geometry.md defaults; replaced by the device's INFO reply when connected.
+    let geometry = { m1_x: 0, m1_y: 0, m2_x: 170, m2_y: 0, j4_x: -38, j4_y: 8, bar_m3_j2: 270, bar_m3_j3: 100,
+                     bar_m3_j5: 200, bar_j1_j3: 270, j5_perp: 12, crank1: 310, crank2: 270 };
+    let reference = { x: 170, y: 230, m1: -11.27, m2: 169.18, m3: 146.24 }; // offline default; the device's INFO replaces it
+    // Per-pair hard limits (primary motor, Pair order); the device's INFO replaces these defaults.
+    let pairLimits = [{ min: -95, max: -1 }, { min: -17, max: 52 }, { min: -55, max: 155 }];
+    // Operable range - must match STEM_V3/main/operable_range.hpp (v3.1 reach study, Rev C):
+    // a = enc101 = -M1_Seat pair, b = enc103 = -M2_Seat pair (calibrated zero); seat tilt from level.
+    const OPERABLE = { aMin: 6, aMax: 90, tiltMin: -20, tiltMax: 50,
+      bLo: (a) => Math.max(-47, 0.6 * a - 96), bHi: (a) => Math.min(12, 1.9 * a - 34, 70 - 1.25 * a) };
+    const inOperableBase = (a, b) => a >= OPERABLE.aMin && a <= OPERABLE.aMax && b >= OPERABLE.bLo(a) && b <= OPERABLE.bHi(a);
+    const PLATE_Y_OFFSET = 151.5; // y_plate = M3_y + 151.5 (Geometry.md section 2)
+    const DESIGN = { x: [-34, 266], yPlate: [290, 720] };
+    const EDGE_POSES = [["full down",66,290],["full up",66,720],["max fwd",266,360],["max rear",-34,360]];
+    // x_rel / y_rel in this console are measured from the CAD home (plate frame (66, 360) -> M3 at analysis (66, 208.5)).
+    // The firmware's move_to frame is relative to its IK reference (INFO reference.x/y): the console converts on send.
+    const CAD_HOME = [66, 360 - PLATE_Y_OFFSET];
+    const toDevice = (x, y) => [x + CAD_HOME[0] - reference.x, y + CAD_HOME[1] - reference.y];
+    const fromDevice = (x, y) => [x - CAD_HOME[0] + reference.x, y - CAD_HOME[1] + reference.y];
+    // M3 inside the design travel: max rear .. max fwd, at or below full up
+    const inDesignBox = (m3) => m3[0] >= DESIGN.x[0] - 1e-6 && m3[0] <= DESIGN.x[1] + 1e-6 && m3[1] <= DESIGN.yPlate[1] - PLATE_Y_OFFSET + 1e-6;
+    // Operable range as M3 positions (analysis frame): the Rev C encoder bounds + pair limits evaluated through this
+    // file's IK on a 1 mm grid, clipped to the design box (generated offline, calibrated zero -11.27 / 169.18).
+    const REGION = [[44.5,148.0],[14.5,178.0],[12.5,178.0],[3.5,187.0],[1.5,187.0],[-0.5,190.0],[-2.5,190.0],[-4.5,193.0],[-6.5,193.0],[-8.5,196.0],[-10.5,196.0],[-11.5,198.0],[-13.5,198.0],[-15.5,200.0],[-17.5,210.0],[-18.5,210.0],[-18.5,214.0],[-19.5,214.0],[-20.5,223.0],[-21.5,223.0],[-21.5,228.0],[-22.5,228.0],[-22.5,232.0],[-23.5,232.0],[-23.5,237.0],[-24.5,237.0],[-24.5,242.0],[-25.5,242.0],[-25.5,247.0],[-26.5,247.0],[-26.5,252.0],[-27.5,252.0],[-27.5,257.0],[-28.5,257.0],[-28.5,263.0],[-29.5,263.0],[-29.5,268.0],[-30.5,268.0],[-32.5,286.0],[-33.5,286.0],[-34.0,482.0],[-28.5,502.0],[-26.5,504.0],[-26.5,507.0],[-24.5,509.0],[-24.5,512.0],[-23.5,512.0],[-20.5,520.0],[-18.5,521.0],[-16.5,527.0],[-11.5,532.0],[-11.5,534.0],[-8.5,536.0],[-8.5,538.0],[3.5,550.0],[5.5,550.0],[7.5,553.0],[9.5,553.0],[10.5,555.0],[12.5,555.0],[13.5,557.0],[15.5,557.0],[16.5,559.0],[18.5,559.0],[18.5,560.0],[20.5,560.0],[24.5,563.0],[27.5,563.0],[29.5,565.0],[42.5,568.5],[119.5,568.0],[119.5,567.0],[124.5,567.0],[124.5,566.0],[128.5,566.0],[128.5,565.0],[133.5,565.0],[133.5,564.0],[149.5,561.0],[149.5,560.0],[156.5,559.0],[156.5,558.0],[159.5,558.0],[159.5,557.0],[163.5,557.0],[163.5,556.0],[166.5,556.0],[166.5,555.0],[170.5,555.0],[170.5,554.0],[173.5,554.0],[173.5,553.0],[176.5,553.0],[176.5,552.0],[179.5,552.0],[179.5,551.0],[182.5,551.0],[182.5,550.0],[197.5,546.0],[199.5,544.0],[205.5,543.0],[207.5,541.0],[210.5,541.0],[212.5,539.0],[215.5,539.0],[217.5,537.0],[220.5,537.0],[222.5,535.0],[225.5,535.0],[229.5,532.0],[234.5,531.0],[233.5,527.0],[234.5,527.0],[235.5,523.0],[237.5,522.0],[237.5,520.0],[239.5,519.0],[239.5,517.0],[241.5,516.0],[241.5,514.0],[243.5,513.0],[243.5,511.0],[245.5,510.0],[245.5,508.0],[247.5,507.0],[247.5,505.0],[251.5,501.0],[252.5,497.0],[254.5,496.0],[255.5,492.0],[257.5,491.0],[257.5,489.0],[258.5,489.0],[260.5,483.0],[262.5,482.0],[262.5,480.0],[263.5,480.0],[266.0,474.0],[265.5,238.0],[235.5,232.0],[235.5,231.0],[225.5,229.0],[225.5,228.0],[219.5,227.0],[217.5,225.0],[211.5,224.0],[211.5,223.0],[206.5,222.0],[204.5,220.0],[201.5,220.0],[201.5,219.0],[199.5,219.0],[199.5,218.0],[197.5,218.0],[193.5,215.0],[190.5,215.0],[190.5,214.0],[184.5,212.0],[183.5,210.0],[173.5,206.0],[172.5,204.0],[168.5,203.0],[167.5,201.0],[160.5,198.0],[156.5,194.0],[125.5,195.0],[125.5,194.0],[113.5,193.0],[113.5,192.0],[109.5,192.0],[109.5,191.0],[105.5,191.0],[105.5,190.0],[93.5,187.0],[93.5,186.0],[91.5,186.0],[87.5,183.0],[84.5,183.0],[83.5,181.0],[77.5,179.0],[76.5,177.0],[72.5,176.0],[67.5,171.0],[65.5,171.0],[62.5,167.0],[60.5,167.0],[48.5,155.0],[48.5,153.0],[44.5,150.0]];
+    // To-scale side views (XY projection) of the v3.1 CAD ("5-Bar_Mechanism_v3.1_software_zero.STEP"), mm, each in its
+    // body frame (origin at the pivot, +x along the link, SVG y down): link1 M1->J2, link2 M2->J1, link3 J1->J3,
+    // link4 M3->J2, seat = top plate + M3 mounts/motors about M3 (level), ground = base plate + M1/M2 mounts/motors.
+    // Route planning, the same as the firmware (route_planner.hpp / operable_region.hpp): the region
+    // shrunk 2 mm (a route segment stays inside it) and its concave corners shrunk 6 mm (where a route bends).
+    const REGION_VIS = [[-31.5,288.0],[-21.5,234.0],[-19.5,230.0],[-17.7,216.0],[-16.5,216.0],[-13.7,201.0],[-7.4,198.0],[13.3,180.0],[15.3,180.0],[43.5,151.8],[64.5,173.0],[66.7,173.0],[71.5,177.8],[91.5,188.6],[103.5,191.6],[103.5,193.0],[123.5,195.8],[123.5,197.1],[155.7,196.0],[159.4,199.7],[166.0,202.5],[167.1,204.7],[182.1,211.6],[183.1,213.6],[188.5,215.4],[188.5,217.0],[192.8,217.0],[199.5,222.0],[203.7,222.0],[209.5,225.7],[216.5,226.9],[218.5,228.9],[233.5,233.6],[263.5,239.6],[264.0,473.6],[262.2,478.0],[260.5,478.0],[257.1,487.0],[255.5,487.0],[252.8,494.6],[250.8,495.6],[249.7,500.0],[243.5,506.8],[243.5,508.8],[235.5,518.8],[232.9,525.0],[230.9,525.0],[232.1,529.5],[224.8,533.0],[221.7,533.0],[219.7,535.0],[216.7,535.0],[214.7,537.0],[211.7,537.0],[209.7,539.0],[206.7,539.0],[204.5,541.1],[198.5,542.1],[196.5,544.2],[177.5,549.0],[168.5,553.0],[164.5,553.0],[161.5,555.0],[157.5,555.0],[147.5,559.3],[117.5,566.0],[42.8,566.5],[25.2,561.0],[20.5,557.0],[17.7,557.0],[16.7,555.0],[11.7,553.0],[10.7,551.0],[8.6,551.0],[6.6,548.0],[4.3,548.0],[-6.5,537.2],[-6.5,534.9],[-9.5,532.9],[-9.5,531.2],[-14.8,525.9],[-16.9,519.6],[-18.9,518.6],[-24.5,506.2],[-24.5,503.2],[-26.7,501.0],[-32.0,481.7]];
+    const REGION_WAYPOINTS = [[-23.5,274.0],[17.0,184.0],[62.5,177.0],[80.8,189.0],[99.5,197.0],[119.5,201.2],[164.4,208.2],[184.5,221.0],[195.5,226.0],[205.5,229.1],[229.5,236.9],[256.5,474.0],[251.5,483.0],[239.5,504.3],[225.8,521.0],[153.5,551.0],[24.5,553.0],[-2.5,532.8]];
+    const ROUTE = { endSlack: 4, blend: 15, maxCut: 2.5 };
+    function segCross(a, b, p, q) { // crossing position along a-b, or null
+      const rx = b[0] - a[0], ry = b[1] - a[1], sx = q[0] - p[0], sy = q[1] - p[1], den = rx * sy - ry * sx;
+      if (Math.abs(den) < 1e-9) return null;
+      const qx = p[0] - a[0], qy = p[1] - a[1], t = (qx * sy - qy * sx) / den, u = (qx * ry - qy * rx) / den;
+      return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? t : null;
+    }
+    function insideVis(pt) {
+      let inside = false;
+      for (let i = 0, j = REGION_VIS.length - 1; i < REGION_VIS.length; j = i++) {
+        const a = REGION_VIS[i], b = REGION_VIS[j];
+        if ((a[1] > pt[1]) !== (b[1] > pt[1]) && pt[0] < (b[0] - a[0]) * (pt[1] - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
+      }
+      return inside;
+    }
+    function routeVisible(a, b) {
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len < 2 * ROUTE.endSlack) return true;
+      const lo = ROUTE.endSlack / len, hi = 1 - lo;
+      for (let i = 0; i < REGION_VIS.length; i++) {
+        const t = segCross(a, b, REGION_VIS[i], REGION_VIS[(i + 1) % REGION_VIS.length]);
+        if (t !== null && t > lo && t < hi) return false;
+      }
+      return insideVis([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+    }
+    function planRoute(start, goal) { // corners then goal; [] = no route
+      if (routeVisible(start, goal)) return [goal];
+      const nodes = [start, goal, ...REGION_WAYPOINTS], n = nodes.length;
+      const dist = new Array(n).fill(Infinity), prev = new Array(n).fill(-1), done = new Array(n).fill(false);
+      dist[0] = 0;
+      for (let it = 0; it < n; it++) {
+        let u = -1; for (let i = 0; i < n; i++) if (!done[i] && isFinite(dist[i]) && (u < 0 || dist[i] < dist[u])) u = i;
+        if (u < 0 || u === 1) break;
+        done[u] = true;
+        for (let v = 1; v < n; v++) {
+          if (done[v] || v === u) continue;
+          const d = dist[u] + Math.hypot(nodes[v][0] - nodes[u][0], nodes[v][1] - nodes[u][1]);
+          if (d < dist[v] && routeVisible(nodes[u], nodes[v])) { dist[v] = d; prev[v] = u; }
+        }
+      }
+      if (!isFinite(dist[1])) return [];
+      const path = []; for (let v = 1; v !== 0; v = prev[v]) path.push(nodes[v]);
+      return path.reverse();
+    }
+    function roundCorners(start, path) {
+      if (path.length < 2) return path;
+      const out = []; let prev = start;
+      for (let i = 0; i + 1 < path.length; i++) {
+        const w = path[i], next = path[i + 1], lp = Math.hypot(prev[0] - w[0], prev[1] - w[1]), ln = Math.hypot(next[0] - w[0], next[1] - w[1]);
+        if (lp < 1e-3 || ln < 1e-3) { out.push(w); prev = w; continue; }
+        const up = [(prev[0] - w[0]) / lp, (prev[1] - w[1]) / lp], un = [(next[0] - w[0]) / ln, (next[1] - w[1]) / ln];
+        const cosHalf = Math.sqrt(Math.max(0, 0.5 * (1 + up[0] * un[0] + up[1] * un[1])));
+        let d = Math.min(ROUTE.blend, 0.45 * lp, 0.45 * ln); if (cosHalf > 1e-3) d = Math.min(d, 2 * ROUTE.maxCut / cosHalf);
+        const a = [w[0] + up[0] * d, w[1] + up[1] * d], b = [w[0] + un[0] * d, w[1] + un[1] * d];
+        out.push(a);
+        for (let k = 1; k < 8; k++) { const t = k / 8, s = 1 - t; out.push([s * s * a[0] + 2 * s * t * w[0] + t * t * b[0], s * s * a[1] + 2 * s * t * w[1] + t * t * b[1]]); }
+        out.push(b); prev = b;
+      }
+      out.push(path[path.length - 1]);
+      return out;
+    }
+    // the planned path from where M3 is to the target, dotted under the markers
+    let targetRoute = null; // null: unknown (no current pose), []: no path, else points after the start
+    function drawRoute() {
+      clear(layers.route); targetRoute = null;
+      if (!currentSolution || !targetSolution) return;
+      const start = currentSolution.m3, goal = targetSolution.m3;
+      if (Math.hypot(goal[0] - start[0], goal[1] - start[1]) < 1) return;
+      const corners = planRoute(start, goal);
+      targetRoute = corners.length ? roundCorners(start, corners) : [];
+      if (!corners.length) return;
+      const pts = [start, ...targetRoute].map(S).map(p => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" ");
+      el("polyline", { points: pts, fill: "none", stroke: "#ffffff", "stroke-width": 1.6, "stroke-dasharray": "2 5", "stroke-linecap": "round", opacity: 0.85 }, layers.route);
+      if (corners.length > 1) text([corners[0][0] + 6, corners[0][1] - 16], "routed around the edge", layers.route, { fill: "#ffffff", "font-size": 11, opacity: 0.8 });
+    }
+    const BODIES = {"link1":{"plate":"M-45 0.0 L-44.5 -6.7 L-43 -13.3 L-40.5 -19.5 L-37.2 -25.3 L-33 -30.6 L-28.1 -35.2 L-22.5 -39.0 L-16.5 -41.9 L-10 -43.9 L-3.4 -44.9 L3.3 -44.9 L311.6 -21.9 L314.8 -21.5 L320.8 -19.2 L325.9 -15.3 L327.9 -12.8 L330.8 -7.1 L332 -0.8 L331.9 2.4 L330.2 8.6 L326.9 14.1 L322.1 18.3 L319.3 19.9 L313.2 21.8 L86.2 22.2 L78.6 23.6 L12.8 43.1 L6.5 44.5 L0.1 45.0 L-10 43.9 L-18.6 41.0 L-24.3 37.9 L-28.1 35.2 L-33 30.6 L-37.2 25.3 L-40.9 18.7 L-43.2 12.7 L-44.5 6.7ZM304 0.0 L304.5 2.6 L306.2 4.7 L307.8 5.6 L310.4 6.0 L312.2 5.6 L314.4 4.1 L315.5 2.6 L316 -0.0 L315.5 -2.6 L314.4 -4.1 L312.2 -5.6 L309.6 -6.0 L307.8 -5.6 L305.6 -4.1 L304.2 -1.8ZM35.8 -8.4 L35.7 -6.9 L37 -5.5 L38.5 -5.5 L39.7 -6.6 L39.8 -8.1 L38.5 -9.5 L37 -9.5ZM35.7 8.1 L37 9.5 L38.5 9.5 L39.7 8.4 L39.8 6.9 L38.8 5.6 L37 5.5 L35.8 6.6ZM30.2 -22.6 L29.9 -21.1 L30.9 -19.5 L32.5 -19.3 L33.8 -20.2 L34.1 -21.7 L33.1 -23.2 L31.5 -23.5ZM31.5 19.3 L30.2 20.2 L30 22.0 L30.9 23.3 L32.5 23.5 L33.8 22.6 L34.1 20.8 L33.1 19.5ZM-11 -27.9 L-15 -26.0 L-18.7 -23.5 L-22 -20.4 L-24.8 -16.9 L-27 -13.0 L-28.7 -8.8 L-29.7 -4.5 L-30 0.0 L-29.7 4.5 L-28.7 8.8 L-27 13.0 L-24.8 16.9 L-22 20.4 L-18.7 23.5 L-15 26.0 L-11 27.9 L-6.7 29.2 L0.4 29.9 L6.7 29.2 L11 27.9 L15 26.0 L18.7 23.5 L22 20.4 L24.8 16.9 L27 13.0 L28.7 8.8 L29.7 4.5 L30 -0.0 L29.7 -4.5 L28.7 -8.8 L27 -13.0 L24.8 -16.9 L22 -20.4 L18.7 -23.5 L15 -26.0 L11 -27.9 L6.7 -29.2 L-0.4 -29.9 L-6.7 -29.2ZM21.2 -34.2 L19.8 -33.5 L19.2 -32.0 L20 -30.3 L21.6 -29.9 L23 -30.5 L23.5 -32.0 L22.7 -33.7ZM23.4 32.6 L23.3 31.1 L21.9 29.9 L20.3 30.1 L19.3 31.4 L19.5 32.9 L20.9 34.1 L22.5 33.9ZM7.7 -35.6 L9.3 -36.5 L9.6 -38.1 L8.9 -39.4 L7.4 -39.9 L5.9 -39.2 L5.4 -37.4 L6.2 -36.1ZM8 35.7 L6.2 36.0 L5.4 37.4 L5.7 39.0 L7 39.9 L8.6 39.6 L9.6 38.1 L9.3 36.5ZM-5.6 -38.7 L-6.7 -39.8 L-8.6 -39.6 L-9.6 -38.4 L-9.4 -36.8 L-8.3 -35.8 L-6.4 -35.9 L-5.5 -37.1ZM-9.1 36.3 L-9.7 37.8 L-8.9 39.4 L-7.4 39.9 L-5.9 39.2 L-5.4 37.8 L-6.2 36.1 L-7.7 35.6ZM-23 -30.6 L-21.6 -29.9 L-20 -30.3 L-19.2 -32.0 L-19.8 -33.5 L-21.2 -34.2 L-22.7 -33.7 L-23.5 -32.2ZM-23.3 31.1 L-23.4 32.6 L-22.5 33.9 L-20.6 34.0 L-19.5 32.9 L-19.3 31.4 L-20.3 30.1 L-21.9 29.9ZM-31.5 -23.5 L-33.1 -23.2 L-34.1 -21.7 L-33.8 -20.2 L-32.5 -19.3 L-30.9 -19.5 L-29.9 -21.1 L-30.2 -22.6ZM-30.1 20.5 L-31.2 19.4 L-33.1 19.5 L-34.1 20.8 L-33.9 22.3 L-32.8 23.4 L-30.9 23.3 L-30 22.0ZM-38.5 -9.5 L-39.7 -8.4 L-39.7 -6.6 L-38.5 -5.5 L-37 -5.5 L-35.8 -6.6 L-35.8 -8.4 L-37 -9.5ZM-35.9 6.4 L-37.3 5.4 L-38.8 5.7 L-39.9 7.2 L-39.5 8.7 L-38.2 9.6 L-36.7 9.4 L-35.7 8.1Z"},"link2":{"plate":"M288.6 -11.8 L291.2 -5.7 L292 0.8 L290.8 7.2 L287.7 13.0 L225.7 75.7 L219.8 80.9 L213.2 85.3 L206 88.8 L198.5 91.4 L190.7 92.9 L182.8 93.4 L116.1 92.9 L104.2 92.1 L92.5 90.1 L81 86.9 L69.9 82.4 L-19.1 40.8 L-24.7 37.6 L-29.8 33.7 L-34.3 29.2 L-38.1 24.0 L-41.1 18.4 L-43.3 12.3 L-44.6 6.1 L-45 -0.3 L-44.5 -7.0 L-42.9 -13.4 L-40.5 -19.6 L-37.2 -25.4 L-33 -30.6 L-28.2 -35.1 L-22.7 -38.9 L-16.7 -41.8 L-10.4 -43.8 L-3.8 -44.8 L2.8 -44.9 L9.4 -44.0 L15.8 -42.1 L21.8 -39.3 L27.4 -35.7 L32.4 -31.3 L98 36.7 L102 40.3 L106.3 43.3 L111.1 45.7 L116.1 47.5 L121.2 48.5 L126.5 48.9 L173 49.3 L178.3 49.0 L183.5 48.0 L188.5 46.3 L193.3 43.9 L197.7 41.0 L201.7 37.5 L254.4 -15.5 L259.7 -19.4 L265.9 -21.6 L272.4 -21.9 L275.6 -21.3 L281.7 -18.7 L286.6 -14.4ZM-30.2 22.1 L-30.1 20.5 L-31.4 19.2 L-32.9 19.1 L-34.1 20.2 L-34.2 21.8 L-33.3 23.0 L-31.4 23.2ZM-19.5 32.2 L-19.8 30.7 L-21.4 29.7 L-23 30.2 L-23.7 31.5 L-23.4 33.1 L-21.8 34.0 L-20.3 33.5ZM-35.9 8.2 L-35.8 6.6 L-37 5.2 L-38.6 5.2 L-39.7 6.3 L-39.9 7.8 L-38.9 9.1 L-37 9.2ZM-8.6 35.7 L-9.7 36.8 L-9.8 38.3 L-8.6 39.7 L-7 39.7 L-5.9 38.7 L-5.7 37.1 L-7 35.7ZM24.7 17.1 L26.9 13.2 L28.6 9.1 L29.6 4.7 L30 0.2 L29.7 -4.3 L28.7 -8.6 L27.1 -12.8 L24.9 -16.7 L22.1 -20.2 L18.9 -23.3 L15.2 -25.9 L11.2 -27.8 L6.9 -29.2 L2.5 -29.9 L-2 -29.9 L-6.5 -29.3 L-10.8 -28.0 L-14.8 -26.1 L-18.5 -23.6 L-21.8 -20.6 L-24.7 -17.1 L-26.9 -13.2 L-28.6 -9.1 L-29.6 -4.7 L-30 -0.2 L-29.7 4.3 L-28.7 8.6 L-27.1 12.8 L-24.9 16.7 L-22.1 20.2 L-18.9 23.3 L-15.2 25.9 L-11.2 27.8 L-6.9 29.2 L-2.5 29.9 L2 29.9 L6.5 29.3 L10.8 28.0 L14.8 26.1 L18.5 23.6 L21.8 20.6ZM-36.9 -5.8 L-35.8 -6.8 L-35.6 -8.4 L-36.9 -9.8 L-38.5 -9.8 L-39.6 -8.7 L-39.8 -7.2 L-38.5 -5.8ZM7.7 39.9 L9 39.0 L9.3 37.2 L8.3 36.0 L6.8 35.7 L5.5 36.6 L5.2 38.4 L6.1 39.7ZM-29.8 -21.0 L-29.9 -22.5 L-31.1 -23.6 L-32.9 -23.5 L-33.9 -22.3 L-33.8 -20.7 L-32.6 -19.6 L-30.8 -19.8ZM23.1 33.1 L23.2 31.6 L22.2 30.3 L20.4 30.2 L19.2 31.2 L19.1 32.8 L20.1 34.0 L21.9 34.2ZM-19 -32.2 L-19.6 -33.6 L-21 -34.3 L-22.7 -33.6 L-23.3 -32.2 L-22.7 -30.7 L-21 -30.0 L-19.6 -30.7ZM33.4 23.1 L34 21.6 L33.4 20.2 L31.7 19.5 L30.3 20.2 L29.7 21.6 L30.5 23.3 L32 23.8ZM-5.4 -39.0 L-6.7 -39.9 L-8.6 -39.5 L-9.4 -38.2 L-9 -36.6 L-7.7 -35.7 L-5.9 -36.1 L-5.1 -37.5ZM39.8 8.4 L39.6 6.9 L38.5 5.8 L36.6 5.9 L35.7 7.1 L35.8 8.7 L37.2 9.9 L38.8 9.7ZM9.8 -37.1 L9.7 -38.6 L8.6 -39.7 L6.7 -39.6 L5.7 -38.4 L5.8 -36.8 L7 -35.7 L8.6 -35.7ZM39.9 -7.5 L39.2 -8.9 L37.4 -9.3 L36 -8.5 L35.7 -6.9 L36.5 -5.6 L38 -5.1 L39.6 -6.0ZM19.7 -30.9 L20.8 -29.9 L22.4 -29.8 L23.7 -31.2 L23.6 -32.8 L22.4 -33.8 L20.9 -33.9 L19.6 -32.5ZM32.6 -19.1 L33.9 -19.9 L34.3 -21.5 L33.3 -23.0 L31.7 -23.3 L30.4 -22.4 L30 -20.8 L31.1 -19.3ZM271.3 5.9 L273 5.3 L275 3.4 L276 0.9 L276 -0.9 L275 -3.4 L273.1 -5.2 L271.4 -5.9 L268.7 -5.9 L267 -5.3 L265 -3.4 L264 -0.9 L264 0.9 L265 3.4 L266.9 5.2 L268.6 5.9Z"},"link3":{"plate":"M-22 0.0 L-21.1 -6.3 L-18.4 -12.1 L-14.1 -16.9 L-8.7 -20.2 L71.8 -42.0 L82.6 -44.3 L93.6 -45.5 L104.6 -45.6 L115.6 -44.6 L276.4 -21.1 L282.3 -18.2 L287.1 -13.8 L290.4 -8.2 L291.4 -5.0 L291.9 1.5 L290.5 7.9 L287.3 13.6 L285.1 16.0 L279.7 19.8 L273.4 21.7 L270.1 22.0 L109.3 -1.1 L100.6 -1.7 L91.8 -1.2 L83.2 0.5 L5.7 21.3 L-0.4 22.0 L-3.5 21.7 L-9.4 19.9 L-14.6 16.5 L-18.6 11.8 L-20.1 9.0 L-21.8 3.1ZM258.4 -7.9 L256.6 -4.1 L256 -0.0 L256.1 2.1 L256.6 4.1 L258.4 7.9 L261.2 11.0 L264.9 13.1 L266.9 13.7 L269 14.0 L273.1 13.7 L277 12.2 L280.3 9.6 L281.6 7.9 L282.7 6.1 L283.9 2.1 L283.9 -2.1 L283.4 -4.1 L281.6 -7.9 L278.8 -11.0 L275.1 -13.1 L273.1 -13.7 L271 -14.0 L266.9 -13.7 L263 -12.2 L259.7 -9.6ZM78.8 -33.5 L76.1 -30.6 L74 -25.2 L74.5 -19.5 L76.2 -15.9 L80.4 -12.0 L86 -10.3 L89.8 -10.6 L95.1 -13.1 L98.7 -17.6 L99.8 -21.4 L99.4 -27.1 L96.5 -32.2 L93.5 -34.6 L87.9 -36.3 L82.2 -35.4ZM-7 -12.2 L-10.3 -9.6 L-12.7 -6.1 L-13.9 -2.1 L-13.9 2.1 L-13.4 4.1 L-12.7 6.1 L-10.3 9.6 L-7 12.2 L-3.1 13.7 L-1 14.0 L1.1 14.0 L5.1 13.1 L8.8 11.0 L10.3 9.6 L12.7 6.1 L13.9 2.1 L13.9 -2.1 L13.4 -4.1 L12.7 -6.1 L10.3 -9.6 L7 -12.2 L3.1 -13.7 L1 -14.0 L-3.1 -13.7Z"},"link4":{"plate":"M-22.9 38.8 L-28.3 34.9 L-33.2 30.4 L-37.3 25.1 L-40.6 19.4 L-43 13.1 L-44.5 6.6 L-45 -0.0 L-44.5 -6.6 L-43 -13.1 L-40.6 -19.3 L-37.4 -25.1 L-33.3 -30.3 L-28.4 -34.9 L-23 -38.7 L-17 -41.7 L-10.7 -43.7 L-4.2 -44.8 L2.5 -44.9 L181.4 -35.0 L184.9 -34.6 L191.6 -32.2 L201.8 -24.8 L204.3 -23.6 L209.7 -22.2 L273.3 -21.8 L279.5 -19.8 L285 -16.1 L287.2 -13.7 L290.5 -8.0 L291.9 -1.6 L291.4 4.9 L289.1 11.0 L287.2 13.7 L282.4 18.2 L276.5 21.0 L270 22.0 L137.5 22.2 L132.6 23.4 L130.3 24.5 L72.2 56.9 L65.2 59.5 L61.5 60.0 L54.1 59.4 L-10.6 43.7 L-16.9 41.7ZM283.9 -2.1 L282.7 -6.1 L280.3 -9.6 L278.8 -11.0 L277 -12.2 L273.1 -13.7 L268.9 -14.0 L264.9 -13.1 L263 -12.2 L261.2 -11.0 L258.4 -7.9 L256.6 -4.1 L255.9 -0.0 L256.1 2.1 L256.6 4.1 L258.4 7.9 L261.2 11.0 L263 12.2 L266.9 13.7 L271.1 14.0 L275.1 13.1 L277 12.2 L280.3 9.6 L282.7 6.1 L283.4 4.1 L283.9 2.1ZM192.9 -11.9 L191.8 -15.7 L188.1 -20.2 L182.9 -22.7 L179 -23.0 L173.5 -21.3 L169.2 -17.4 L167.5 -13.8 L167.1 -8.1 L169.2 -2.7 L171.9 0.2 L177.1 2.7 L181 3.0 L186.5 1.3 L189.6 -1.1 L192.5 -6.2ZM106 -0.9 L105.4 -2.6 L103.8 -4.7 L101.3 -5.9 L99.5 -6.0 L97 -5.2 L95 -3.4 L94.2 -1.8 L94 0.9 L94.6 2.6 L96.2 4.7 L98.6 5.9 L100.5 6.0 L103 5.2 L104.4 4.1 L105.8 1.8ZM23.5 -32.3 L22.7 -33.7 L21.2 -34.2 L19.6 -33.2 L19.3 -31.7 L20 -30.3 L21.6 -29.9 L23 -30.6ZM9.6 -38.1 L8.9 -39.4 L7.3 -39.9 L5.7 -39.0 L5.4 -37.4 L6.2 -36.1 L7.7 -35.6 L9.1 -36.3ZM29.9 -21.7 L30.2 -20.2 L31.8 -19.2 L33.4 -19.7 L34.1 -21.1 L33.8 -22.6 L32.2 -23.5 L30.7 -23.1ZM-8 -39.9 L-9.3 -39.0 L-9.6 -37.1 L-8.6 -35.9 L-7 -35.7 L-5.7 -36.6 L-5.5 -38.4 L-6.4 -39.6ZM-24.8 -16.9 L-27 -13.0 L-28.7 -8.8 L-29.7 -4.5 L-30 -0.0 L-29.7 4.5 L-28.7 8.8 L-27 13.0 L-24.8 16.9 L-22 20.4 L-18.7 23.5 L-15 26.0 L-11 27.9 L-6.7 29.2 L-2.2 29.9 L2.2 29.9 L6.7 29.2 L11 27.9 L15 26.0 L18.7 23.5 L22 20.4 L24.8 16.9 L27 13.0 L28.7 8.8 L29.7 4.5 L30 -0.0 L29.7 -4.5 L28.7 -8.8 L27 -13.0 L24.8 -16.9 L22 -20.4 L18.7 -23.5 L15 -26.0 L11 -27.9 L6.7 -29.2 L2.2 -29.9 L-2.2 -29.9 L-6.7 -29.2 L-11 -27.9 L-15 -26.0 L-18.7 -23.5 L-22 -20.4ZM39.1 -9.2 L37.6 -9.7 L36.2 -9.0 L35.6 -7.2 L36.4 -5.8 L37.9 -5.4 L39.3 -6.1 L39.9 -7.8ZM-21.2 -34.2 L-22.7 -33.7 L-23.5 -32.3 L-23 -30.6 L-21.6 -29.9 L-20 -30.3 L-19.3 -31.7 L-19.8 -33.5ZM36.2 6.0 L35.6 7.5 L36.4 9.2 L37.9 9.7 L39.3 9.0 L39.9 7.5 L39.1 5.8 L37.6 5.4ZM59 22.0 L53.5 23.7 L50.4 26.1 L47.5 31.2 L47.1 36.9 L48.2 40.7 L51.9 45.2 L57.1 47.7 L61 48.0 L66.5 46.3 L69.6 43.9 L72.5 38.8 L72.9 33.1 L71.8 29.3 L68.1 24.8 L64.1 22.7ZM-32.5 -23.5 L-33.8 -22.6 L-34.1 -20.8 L-33.1 -19.5 L-31.5 -19.3 L-30.2 -20.2 L-30 -22.0 L-30.9 -23.3ZM34.1 21.1 L33.4 19.7 L31.8 19.2 L30.2 20.2 L29.9 21.7 L30.7 23.1 L32.2 23.5 L33.6 22.8ZM-38.8 -9.4 L-39.8 -8.1 L-39.5 -6.3 L-38.2 -5.4 L-36.7 -5.6 L-35.7 -6.9 L-36 -8.7 L-37.3 -9.6ZM23.5 31.7 L22.7 30.3 L21.2 29.9 L19.6 30.8 L19.3 32.3 L20 33.7 L21.6 34.2 L23 33.5ZM-39.5 6.3 L-39.9 7.8 L-38.8 9.4 L-37.3 9.6 L-36 8.7 L-35.6 7.2 L-36.7 5.7 L-38.2 5.4ZM9.6 37.4 L8.9 36.1 L7.3 35.6 L5.7 36.5 L5.4 38.1 L6.2 39.4 L7.7 39.9 L9.1 39.2ZM-29.9 21.1 L-30.7 19.7 L-32.2 19.2 L-33.8 20.2 L-34.1 21.7 L-33.4 23.1 L-31.8 23.5 L-30.4 22.8ZM-8.9 36.1 L-9.6 37.4 L-9.1 39.2 L-7.7 39.9 L-6.2 39.4 L-5.4 38.1 L-5.9 36.3 L-7.4 35.6ZM-23.3 31.1 L-23.4 32.6 L-22.2 34.0 L-20.6 34.0 L-19.5 32.9 L-19.3 31.4 L-20.6 30.0 L-22.2 30.0Z"},"seat":{"plate":"M-60 -64.0 L-57.8 -64.0 L-137.6 -64.0 L-137.6 -76.0 L152.4 -76.0 L152.4 -64.0 L60 -64.0 L60 -0.0 L59.3 8.9 L57.3 17.7 L54.1 26.0 L49.6 33.8 L44 40.8 L37.4 46.9 L30 52.0 L21.9 55.9 L13.4 58.5 L4.5 59.8 L-4.5 59.8 L-13.4 58.5 L-21.9 55.9 L-30 52.0 L-37.4 46.9 L-44 40.8 L-49.6 33.8 L-54.1 26.0 L-57.3 17.7 L-59.3 8.9 L-60 0.0ZM47.4 -14.5 L47 -12.9 L47.9 -11.4 L49.8 -11.0 L51.1 -11.9 L51.5 -13.5 L50.7 -15.0 L48.8 -15.4ZM48.1 11.3 L47.1 12.5 L47.4 14.5 L48.8 15.4 L50.4 15.1 L51.4 13.9 L51.3 12.2 L49.8 11.0ZM-3.4 -46.0 L-10.3 -44.9 L-16.8 -42.9 L-23 -39.9 L-28.7 -36.0 L-33.8 -31.4 L-38.1 -26.0 L-41.5 -20.0 L-44.1 -13.6 L-45.6 -6.9 L-46.1 -0.0 L-45.6 6.9 L-44.1 13.6 L-41.5 20.0 L-38.1 26.0 L-33.8 31.4 L-28.7 36.0 L-23 39.9 L-16.8 42.9 L-10.3 44.9 L-3.4 46.0 L3.4 46.0 L10.3 44.9 L16.8 42.9 L23 39.9 L28.7 36.0 L33.8 31.4 L38.1 26.0 L41.5 20.0 L44.1 13.6 L45.6 6.9 L46.1 -0.0 L45.6 -6.9 L44.1 -13.6 L41.5 -20.0 L38.1 -26.0 L33.8 -31.4 L28.7 -36.0 L23 -39.9 L16.8 -42.9 L10.3 -44.9 L3.4 -46.0ZM33.9 -36.7 L34 -35.1 L35.2 -34.0 L37.2 -34.1 L38.2 -35.4 L38.1 -37.0 L36.9 -38.2 L34.9 -38.0ZM35.9 33.8 L34.4 34.5 L33.8 36.1 L34.7 37.8 L36.2 38.3 L37.7 37.6 L38.3 35.7 L37.5 34.3ZM11.3 -48.0 L12.7 -47.1 L14.3 -47.3 L15.4 -48.9 L15.1 -50.5 L13.7 -51.5 L12.1 -51.2 L11 -49.6ZM12.1 47.3 L11 48.6 L11.2 50.2 L12.7 51.5 L14.3 51.2 L15.3 49.9 L15.2 48.3 L13.7 47.1ZM-15.4 49.6 L-14.6 51.0 L-13 51.5 L-11.3 50.5 L-11 48.9 L-11.8 47.5 L-13.4 47.0 L-15.1 48.0ZM-15.1 -50.5 L-15.4 -48.9 L-14.3 -47.3 L-12.7 -47.1 L-11.3 -48.0 L-11 -49.6 L-12 -51.2 L-13.7 -51.5ZM-38.3 -35.7 L-37.5 -34.3 L-35.9 -33.8 L-34.2 -34.8 L-33.8 -36.4 L-34.7 -37.8 L-36.2 -38.3 L-37.9 -37.3ZM-36.9 34.0 L-38.1 35.1 L-38.2 36.7 L-36.9 38.2 L-35.2 38.2 L-34 37.0 L-33.9 35.4 L-35.2 34.0ZM-50.4 -15.2 L-51.4 -13.9 L-51.3 -12.2 L-49.8 -11.0 L-48.1 -11.3 L-47.1 -12.5 L-47.2 -14.2 L-48.4 -15.3ZM-47.9 11.4 L-49.4 11.0 L-50.9 11.7 L-51.5 13.5 L-50.7 15.0 L-49.1 15.4 L-47.4 14.5 L-47 12.9Z","motor":"M-55 -0.0 L-53.9 -10.8 L-52.5 -16.4 L-50.5 -21.8 L-45.7 -30.6 L-41.8 -35.7 L-37.4 -40.3 L-28.5 -47.0 L-18.6 -51.8 L-9.5 -54.2 L0 -55.0 L9.5 -54.2 L18.6 -51.8 L28.5 -47.0 L37.4 -40.3 L41.8 -35.7 L45.7 -30.6 L50.5 -21.8 L52.5 -16.4 L53.9 -10.8 L55 0.0 L53.9 10.8 L52.5 16.4 L50.5 21.8 L45.7 30.6 L41.8 35.7 L37.4 40.3 L28.5 47.0 L18.6 51.8 L9.5 54.2 L-0 55.0 L-9.5 54.2 L-18.6 51.8 L-28.5 47.0 L-37.4 40.3 L-41.8 35.7 L-45.7 30.6 L-50.5 21.8 L-52.5 16.4 L-53.9 10.8ZM-1.7 -6.3 L-3.9 -5.2 L-5.7 -3.1 L-6.4 -0.7 L-6.3 1.7 L-5.2 3.9 L-3.1 5.7 L-0.7 6.4 L1.7 6.3 L3.9 5.2 L5.7 3.1 L6.4 0.7 L6.3 -1.7 L5.2 -3.9 L3.1 -5.7 L0.7 -6.4Z","rotor":"M-42.4 2.1 L-42.3 -4.2 L-40.5 -12.8 L-37.3 -20.5 L-32.5 -27.3 L-26.3 -33.4 L-19.3 -37.9 L-11.5 -40.9 L-2.9 -42.4 L5.4 -42.2 L13.6 -40.3 L21.5 -36.7 L28.2 -31.8 L33.9 -25.6 L38.4 -18.2 L41.2 -10.3 L42.4 -2.1 L42 6.6 L39.9 14.7 L36.3 22.2 L31 29.1 L24.7 34.6 L17.5 38.7 L11.5 40.9 L2.9 42.4 L-5.4 42.2 L-13.6 40.3 L-21.5 36.7 L-28.2 31.8 L-33.9 25.6 L-38.4 18.2 L-41.2 10.3ZM-2 -6.2 L-4.1 -5.1 L-5.7 -3.1 L-6.5 -0.4 L-6.3 1.6 L-5 4.2 L-2.7 5.9 L-0.8 6.4 L2 6.2 L4.5 4.7 L5.7 3.1 L6.5 0.3 L6 -2.5 L5 -4.2 L2.7 -5.9 L-0.1 -6.5Z"},"ground":{"plate":"M-82.5 64.0 L-60 64.0 L-60 0.0 L-59.3 -8.9 L-57.3 -17.7 L-54.1 -26.0 L-49.6 -33.8 L-44 -40.8 L-37.4 -46.9 L-30 -52.0 L-21.9 -55.9 L-13.4 -58.5 L-4.5 -59.8 L4.5 -59.8 L13.4 -58.5 L21.9 -55.9 L30 -52.0 L37.4 -46.9 L44 -40.8 L49.6 -33.8 L54.1 -26.0 L57.3 -17.7 L59.3 -8.9 L60 -0.0 L60 64.0 L57.8 64.0 L110 64.0 L110 -0.0 L110.7 -8.9 L112.7 -17.7 L115.9 -26.0 L120.4 -33.8 L126 -40.8 L132.6 -46.9 L140 -52.0 L148.1 -55.9 L156.6 -58.5 L165.5 -59.8 L174.5 -59.8 L183.4 -58.5 L191.9 -55.9 L200 -52.0 L207.4 -46.9 L214 -40.8 L219.6 -33.8 L224.1 -26.0 L227.3 -17.7 L229.3 -8.9 L230 -0.0 L230 64.0 L227.8 64.0 L267.5 64.0 L267.5 73.5 L-82.5 73.5ZM47.4 11.9 L47 13.5 L47.9 15.0 L49.8 15.4 L51.1 14.5 L51.5 12.9 L50.7 11.4 L48.8 11.0ZM47.9 -15.0 L47 -13.2 L47.6 -11.7 L49.1 -11.0 L50.7 -11.4 L51.5 -12.9 L50.9 -14.7 L49.4 -15.4ZM-10.3 -44.9 L-16.8 -42.9 L-23 -39.9 L-28.7 -36.0 L-33.8 -31.4 L-38.1 -26.0 L-41.5 -20.0 L-44.1 -13.6 L-45.6 -6.9 L-46.1 0.0 L-45.6 6.9 L-44.1 13.6 L-41.5 20.0 L-38.1 26.0 L-33.8 31.4 L-28.7 36.0 L-23 39.9 L-16.8 42.9 L-10.3 44.9 L-3.4 46.0 L3.4 46.0 L10.3 44.9 L16.8 42.9 L23 39.9 L28.7 36.0 L33.8 31.4 L38.1 26.0 L41.5 20.0 L44.1 13.6 L45.6 6.9 L46.1 -0.0 L45.6 -6.9 L44.1 -13.6 L41.5 -20.0 L38.1 -26.0 L33.8 -31.4 L28.7 -36.0 L23 -39.9 L16.8 -42.9 L10.3 -44.9 L3.4 -46.0 L-3.4 -46.0ZM35.9 33.8 L34.2 34.8 L33.8 36.4 L34.7 37.8 L36.2 38.3 L37.7 37.6 L38.3 35.7 L37.5 34.3ZM33.9 -36.7 L34.2 -34.8 L35.6 -33.9 L37.2 -34.1 L38.2 -35.4 L38.1 -37.0 L36.6 -38.3 L34.9 -38.0ZM12.1 47.3 L11 48.6 L11.3 50.5 L12.7 51.5 L14.3 51.2 L15.4 49.9 L15.1 48.0 L13.7 47.1ZM11.2 -48.3 L12.4 -47.2 L14.3 -47.3 L15.3 -48.6 L15.2 -50.2 L14 -51.4 L12.1 -51.2 L11 -49.9ZM-15.4 48.6 L-15.2 50.2 L-13.7 51.5 L-12.1 51.2 L-11 49.9 L-11.2 48.3 L-12.7 47.1 L-14.3 47.3ZM-15.4 -48.9 L-14.6 -47.5 L-12.7 -47.1 L-11.3 -48.0 L-11 -49.6 L-11.8 -51.0 L-13.7 -51.5 L-15.1 -50.5ZM-36.6 33.9 L-37.9 34.8 L-38.2 36.7 L-37.2 38.0 L-35.6 38.3 L-34.2 37.3 L-33.9 35.4 L-34.9 34.1ZM-36.6 -38.3 L-37.9 -37.3 L-38.2 -35.4 L-37.2 -34.1 L-35.6 -33.9 L-34.2 -34.8 L-33.9 -36.7 L-34.9 -38.0ZM-50.4 -15.1 L-51.5 -13.5 L-51.1 -11.9 L-49.8 -11.0 L-48.1 -11.3 L-47.1 -12.5 L-47.4 -14.5 L-48.8 -15.4ZM-48.4 11.1 L-50.4 11.2 L-51.4 12.5 L-51.3 14.2 L-50.1 15.3 L-48.4 15.3 L-47.1 13.9 L-47.2 12.2ZM217.2 12.2 L217.1 13.9 L218.1 15.1 L220.1 15.3 L221.3 14.2 L221.4 12.5 L220.4 11.2 L218.4 11.1ZM217.4 -14.5 L217 -12.9 L218.1 -11.3 L219.8 -11.0 L221.1 -11.9 L221.5 -13.5 L220.4 -15.1 L218.8 -15.4ZM153.2 -42.9 L147 -39.9 L141.3 -36.0 L136.2 -31.4 L131.9 -26.0 L128.5 -20.0 L125.9 -13.6 L124.4 -6.9 L123.9 -0.0 L124.4 6.9 L125.9 13.6 L128.5 20.0 L131.9 26.0 L136.2 31.4 L141.3 36.0 L147 39.9 L153.2 42.9 L159.7 44.9 L166.6 46.0 L173.4 46.0 L180.3 44.9 L186.8 42.9 L193.1 39.9 L198.7 36.0 L203.8 31.4 L208.1 26.0 L211.5 20.0 L214.1 13.6 L215.6 6.9 L216.1 0.0 L215.6 -6.9 L214.1 -13.6 L211.5 -20.0 L208.1 -26.0 L203.8 -31.4 L198.7 -36.0 L193 -39.9 L186.8 -42.9 L180.3 -44.9 L173.4 -46.0 L166.6 -46.0 L159.7 -44.9ZM203.8 -35.7 L204.7 -34.3 L206.2 -33.8 L207.9 -34.8 L208.3 -36.4 L207.5 -37.8 L205.9 -38.3 L204.4 -37.6ZM205.6 33.9 L204.2 34.8 L203.8 36.4 L204.9 38.0 L206.6 38.3 L207.9 37.3 L208.3 35.7 L207.2 34.1ZM181.3 -48.0 L182.7 -47.1 L184.3 -47.3 L185.4 -48.9 L185.1 -50.5 L183.7 -51.5 L182.1 -51.2 L181 -49.6ZM181.8 47.5 L181 48.9 L181.3 50.5 L183 51.5 L184.6 51.0 L185.4 49.6 L185.1 48.0 L183.4 47.0ZM154.8 -48.3 L156 -47.2 L157.6 -47.2 L158.9 -48.6 L158.8 -50.2 L157.6 -51.4 L156 -51.4 L154.8 -50.2ZM154.6 48.9 L154.9 50.5 L156.3 51.5 L158.2 51.0 L159 49.6 L158.7 48.0 L157.3 47.1 L155.4 47.5ZM132.5 34.3 L131.7 35.7 L132.1 37.3 L133.8 38.3 L135.3 37.8 L136.2 36.4 L135.8 34.8 L134.1 33.8ZM132.5 -37.8 L131.7 -36.4 L132.1 -34.8 L133.8 -33.8 L135.3 -34.3 L136.2 -35.7 L135.8 -37.3 L134.4 -38.3ZM119.9 -15.3 L118.7 -14.2 L118.6 -12.4 L119.9 -11.1 L121.6 -11.1 L122.8 -12.2 L122.8 -14.2 L121.6 -15.3ZM122.7 12.2 L121.2 11.0 L119.6 11.2 L118.6 12.5 L118.7 14.2 L119.9 15.3 L121.9 15.1 L122.9 13.9Z","motor":"M-55 -0.0 L-53.9 -10.8 L-52.5 -16.4 L-50.5 -21.8 L-45.7 -30.6 L-41.8 -35.7 L-37.4 -40.3 L-28.5 -47.0 L-18.6 -51.8 L-9.5 -54.2 L0 -55.0 L9.5 -54.2 L18.6 -51.8 L28.5 -47.0 L37.4 -40.3 L41.8 -35.7 L45.7 -30.6 L50.5 -21.8 L52.5 -16.4 L53.9 -10.8 L55 -0.0 L53.9 10.8 L52.5 16.4 L50.5 21.8 L45.7 30.6 L41.8 35.7 L37.4 40.3 L28.5 47.0 L18.6 51.8 L9.5 54.2 L-0 55.0 L-9.5 54.2 L-18.6 51.8 L-28.5 47.0 L-37.4 40.3 L-41.8 35.7 L-45.7 30.6 L-50.5 21.8 L-52.5 16.4 L-53.9 10.8ZM-5.3 -3.8 L-6.4 -1.3 L-6.4 1.2 L-5.5 3.5 L-3.8 5.3 L-1.3 6.4 L1.2 6.4 L3.5 5.5 L5.3 3.8 L6.4 1.3 L6.4 -1.2 L5.5 -3.5 L3.8 -5.3 L1.3 -6.4 L-1.2 -6.4 L-3.5 -5.5ZM115 -0.0 L116.1 -10.8 L117.5 -16.4 L119.5 -21.8 L124.3 -30.6 L128.2 -35.7 L132.6 -40.3 L141.5 -47.0 L151.4 -51.8 L160.5 -54.2 L170 -55.0 L179.5 -54.2 L188.6 -51.8 L198.5 -47.0 L207.4 -40.3 L211.8 -35.7 L215.7 -30.6 L220.5 -21.8 L222.5 -16.4 L223.9 -10.8 L225 -0.0 L223.9 10.8 L222.5 16.4 L220.5 21.8 L215.7 30.6 L211.8 35.7 L207.4 40.3 L198.5 47.0 L188.6 51.8 L179.5 54.2 L170 55.0 L160.5 54.2 L151.4 51.8 L141.5 47.0 L132.6 40.3 L128.2 35.7 L124.3 30.6 L119.5 21.8 L117.5 16.4 L116.1 10.8ZM164.7 -3.8 L163.6 -1.3 L163.6 1.2 L164.5 3.5 L166.2 5.3 L168.7 6.4 L171.2 6.4 L173.5 5.5 L175.3 3.8 L176.4 1.3 L176.4 -1.2 L175.5 -3.5 L173.8 -5.3 L171.3 -6.4 L168.8 -6.4 L166.5 -5.5Z","rotor":"M127.5 1.3 L128.1 -7.0 L130.4 -15.4 L134.1 -22.8 L139.3 -29.4 L145.9 -35.0 L153.2 -39.1 L161.2 -41.6 L169.8 -42.5 L178.1 -41.7 L186.1 -39.3 L193.8 -35.2 L200.2 -29.9 L204.3 -25.0 L208.6 -17.9 L211.4 -9.6 L212.5 -1.3 L211.9 7.0 L209.6 15.4 L205.9 22.8 L200.7 29.4 L194.1 35.0 L186.8 39.1 L178.8 41.6 L170.2 42.5 L161.9 41.7 L153.9 39.3 L146.2 35.2 L139.8 29.9 L135.7 25.0 L131.4 17.9 L128.6 9.6ZM168.3 -6.3 L165.8 -5.0 L164.3 -3.0 L163.5 -0.8 L163.9 2.1 L164.8 3.8 L166.9 5.7 L169.4 6.5 L171.6 6.3 L174.2 5.0 L175.5 3.5 L176.5 0.8 L176.1 -2.1 L175.2 -3.8 L173.1 -5.7 L170.3 -6.5ZM-42.5 0.6 L-41.7 -8.1 L-39.4 -16.0 L-35.5 -23.4 L-29.9 -30.2 L-23.5 -35.4 L-16.1 -39.3 L-10.1 -41.3 L-1.4 -42.5 L6.9 -41.9 L14.9 -39.8 L22.7 -35.9 L29.3 -30.8 L34.8 -24.5 L39 -16.9 L41.6 -8.9 L42.5 -0.6 L41.7 8.1 L39.4 16.0 L35.5 23.4 L29.9 30.2 L23.5 35.4 L16.1 39.3 L7.7 41.8 L1.4 42.5 L-6.9 41.9 L-14.9 39.8 L-22.7 35.9 L-29.3 30.8 L-34.8 24.5 L-39 16.9 L-41.6 8.9ZM-1.8 -6.2 L-3.6 -5.4 L-5.6 -3.3 L-6.5 -0.6 L-6.4 1.4 L-5.1 4.0 L-2.9 5.8 L-1 6.4 L1.8 6.2 L4 5.1 L5.6 3.3 L6.5 0.6 L6.4 -1.4 L5.1 -4.0 L3.7 -5.3 L1.1 -6.4Z"}};
+
+    const deg = (r) => r * 180 / Math.PI, rad = (d) => d * Math.PI / 180;
+    function normDeg(a) { let r = a % 360; if (r >= 180) r -= 360; if (r < -180) r += 360; return r; }
+    const cross = (a, b, c) => (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0]);
+    const isCrossed = (m1, m2, j1, j2) => cross(m1, j2, j1) > 0 && cross(m2, j1, j2) < 0; // pins keep links 1/2 crossed
+    const barSideOk = (j1, j2, j3) => cross(j1, j2, j3) > 0;                              // seat bar on the CCW side of J1->J2
+
+    function complete(m1, m2, m3, j1, j2, j3, g) {
+      const bx = j2[0]-m3[0], by = j2[1]-m3[1], mag = Math.hypot(bx, by);
+      if (mag < 1e-9) return null;
+      const ux = bx/mag, uy = by/mag, nx = -uy, ny = ux;
+      return { m3, j1, j2, j3,
+        j5: [m3[0] + g.bar_m3_j5*ux + g.j5_perp*nx, m3[1] + g.bar_m3_j5*uy + g.j5_perp*ny],
+        theta1: deg(Math.atan2(j2[1]-m1[1], j2[0]-m1[0])), theta2: deg(Math.atan2(j1[1]-m2[1], j1[0]-m2[0])),
+        m3Angle: deg(Math.atan2(m3[1]-j2[1], m3[0]-j2[0])) };
+    }
+    function solveIk(x, y, g = geometry, ref = reference) {
+      const m1 = [g.m1_x, g.m1_y], m2 = [g.m2_x, g.m2_y], m3 = [x, y];
+      const r = Math.hypot(x, y); if (r < 1e-9) return null;
+      const l1 = g.crank1, l2 = g.crank2, l3 = g.bar_j1_j3, l4 = g.bar_m3_j2, l4j3 = g.bar_m3_j3;
+      const dot = (l1*l1 - l4*l4 - r*r) / (2*l4);
+      if (Math.abs(dot / r) > 1 + 1e-5) return null;
+      const alpha = Math.atan2(y, x), beta = Math.acos(Math.max(-1, Math.min(1, dot / r)));
+      let best = null, bestScore = Infinity;
+      for (const a of [alpha + beta, alpha - beta]) {
+        const d0 = [Math.cos(a), Math.sin(a)];
+        const j2 = [x + l4*d0[0], y + l4*d0[1]], j3 = [x + l4j3*d0[0], y + l4j3*d0[1]];
+        const dx = j3[0]-m2[0], dy = j3[1]-m2[1], d = Math.hypot(dx, dy); if (d < 1e-9) continue;
+        const aa = (d*d + l2*l2 - l3*l3) / (2*d), hsq = l2*l2 - aa*aa; if (hsq < -1e-2) continue;
+        const h = Math.sqrt(Math.max(hsq, 0)), vx = dx/d, vy = dy/d;
+        for (const s of [1, -1]) {
+          const j1 = [m2[0] + aa*vx - s*h*vy, m2[1] + aa*vy + s*h*vx];
+          if (!isCrossed(m1, m2, j1, j2) || !barSideOk(j1, j2, j3)) continue;
+          const c = complete(m1, m2, m3, j1, j2, j3, g); if (!c) continue;
+          const score = Math.abs(normDeg(c.theta1 - ref.m1)) + Math.abs(normDeg(c.theta2 - ref.m2));
+          if (score < bestScore) { best = c; bestScore = score; }
+        }
+      }
+      return best;
+    }
+    function applyRef(s, ref) {
+      return { ...s, theta1Rel: normDeg(s.theta1 - ref.m1), theta2Rel: normDeg(s.theta2 - ref.m2), m3AngleRel: normDeg(s.m3Angle - ref.m3) };
+    }
+    function solveIkRef(xr, yr, g = geometry, ref = reference) { const s = solveIk(xr + ref.x, yr + ref.y, g, ref); return s ? applyRef(s, ref) : null; }
+    function solveFk(t1, t2, g = geometry) {
+      const m1 = [g.m1_x, g.m1_y], m2 = [g.m2_x, g.m2_y];
+      const l1 = g.crank1, l2 = g.crank2, l3 = g.bar_j1_j3, l4 = g.bar_m3_j2, lj2j3 = l4 - g.bar_m3_j3;
+      const j2 = [m1[0] + l1*Math.cos(rad(t1)), m1[1] + l1*Math.sin(rad(t1))];
+      const j1 = [m2[0] + l2*Math.cos(rad(t2)), m2[1] + l2*Math.sin(rad(t2))];
+      if (!isCrossed(m1, m2, j1, j2)) return null;
+      const dx = j2[0]-j1[0], dy = j2[1]-j1[1], d = Math.hypot(dx, dy);
+      if (d < 1e-9 || d > l3 + lj2j3 || d < Math.abs(l3 - lj2j3)) return null;
+      const a = (d*d + l3*l3 - lj2j3*lj2j3) / (2*d), h = Math.sqrt(Math.max(l3*l3 - a*a, 0)), vx = dx/d, vy = dy/d;
+      const j3 = [j1[0] + a*vx - h*vy, j1[1] + a*vy + h*vx];
+      if (!barSideOk(j1, j2, j3)) return null;
+      const bx = j3[0]-j2[0], by = j3[1]-j2[1], b = Math.hypot(bx, by); if (b < 1e-9) return null;
+      return complete(m1, m2, [j2[0] + l4*bx/b, j2[1] + l4*by/b], j1, j2, j3, g);
+    }
+    function solveFkRef(t1r, t2r, g = geometry, ref = reference) { const s = solveFk(t1r + ref.m1, t2r + ref.m2, g); return s ? applyRef(s, ref) : null; }
+    // Pair convention (StemController::pose_to_pair_deg): positive pair rotation = negative crank
+    // rotation; the seat carries the device's tilt offset on top of the IK level angle.
+    let seatTilt = 0;
+    let torqueLimit = null, torqueCeiling = null, ratedTorqueMnm = 0; // protocol v2 (null: not reported; rated 0: unknown, ‰ until known)
+    const torqueNm = () => ratedTorqueMnm > 0; // the control is in Nm once the rated torque is known
+    const pmToNm = (pm) => pm * ratedTorqueMnm / 1e6, nmToPm = (nm) => Math.round(nm * 1e6 / ratedTorqueMnm);
+    const pairsFromSolution = (s) => [-s.theta1Rel, -s.theta2Rel, -s.m3AngleRel + seatTilt];
+    const withinPairLimits = (pairs) => pairs.every((p, i) => p >= pairLimits[i].min && p <= pairLimits[i].max);
+    const withinLimits = (pairs) => withinPairLimits(pairs) && inOperableBase(-pairs[0], -pairs[1])
+      && seatTilt >= OPERABLE.tiltMin && seatTilt <= OPERABLE.tiltMax;
+
+    // ======================= Drawing =======================
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = els.canvas;
+    const layers = {};
+    for (const name of ["grid", "ground", "current", "target", "design", "labels", "route", "markCurrent", "markTarget"]) { const g = document.createElementNS(NS, "g"); g.id = "L_" + name; svg.appendChild(g); layers[name] = g; }
+    function el(tag, attrs, parent) { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); (parent || svg).appendChild(e); return e; }
+    const S = (p) => [p[0], -p[1]]; // analysis frame (y up) -> SVG (y down)
+    function line(p, q, color, width, parent, extra = {}) { const a = S(p), b = S(q); return el("line", { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: color, "stroke-width": width, "stroke-linecap": "round", ...extra }, parent); }
+    function dot(p, r, color, parent, extra = {}) { const a = S(p); return el("circle", { cx: a[0], cy: a[1], r, fill: color, ...extra }, parent); }
+    function text(p, s, parent, extra = {}) { const a = S(p); const t = el("text", { x: a[0] + 6, y: a[1] - 6, fill: "#c9d1d9", "font-size": 13, "font-family": "ui-sans-serif, system-ui, sans-serif", ...extra }, parent); t.textContent = s; return t; }
+    function clear(g) { while (g.firstChild) g.removeChild(g.firstChild); }
+
+    function drawStatic() {
+      clear(layers.grid); clear(layers.ground); clear(layers.design);
+      for (let x = -200; x <= 450; x += 50) line([x, -74], [x, 700], x === 0 ? "#26313b" : "#141b22", 1, layers.grid);
+      for (let y = -50; y <= 700; y += 50) line([-200, y], [460, y], "#141b22", 1, layers.grid);
+      // table: the base plate's underside is at y = -74
+      const t = S([-200, -74]);
+      el("rect", { x: t[0], y: t[1], width: 660, height: 40, fill: "#1a2026", stroke: "#3a454f" }, layers.ground);
+      text([-196, -92], "table", layers.ground, { fill: "#6b7885", "font-size": 12 });
+      drawBody(layers.ground, "ground", [0, 0], 0, "var(--ground)", { fillOpacity: 0.28 });
+      // design travel edge poses, CAD home and the operable range
+      el("polygon", { points: REGION.map(p => p[0] + "," + (-p[1])).join(" "), fill: "var(--ok)", "fill-opacity": 0.1,
+                      stroke: "var(--ok)", "stroke-opacity": 0.95, "stroke-width": 2 }, layers.design);
+      text([REGION.reduce((m, p) => p[1] > m[1] ? p : m)[0] - 130, DESIGN.yPlate[1] - PLATE_Y_OFFSET - 14], "operable range", layers.design, { fill: "var(--ok)", "font-size": 12, opacity: 0.85 });
+      for (const [name, xp, yp] of EDGE_POSES) { const p = [xp, yp - PLATE_Y_OFFSET]; dot(p, 3, "#6b7885", layers.design); text(p, name, layers.design, { fill: "#6b7885", "font-size": 11 }); }
+      const h = S(CAD_HOME);
+      el("path", { d: `M${h[0]-8} ${h[1]}h16M${h[0]} ${h[1]-8}v16`, stroke: "#e6edf3", "stroke-width": 1.5 }, layers.design);
+      text(CAD_HOME, "home (0, 0)", layers.design, { fill: "#e6edf3", "font-size": 12 });
+      const g = geometry;
+      for (const [name, p] of [["M1", [g.m1_x, g.m1_y]], ["M2", [g.m2_x, g.m2_y]]]) label(p, name, layers.ground);
+    }
+    function label(p, s, parent) { const a = S(p); const t = el("text", { x: a[0], y: a[1] + 5, fill: "#ffffff", "font-size": 14, "font-weight": 700,
+      "text-anchor": "middle", "font-family": "ui-sans-serif, system-ui, sans-serif", "paint-order": "stroke", stroke: "#0b0f13", "stroke-width": 3 }, parent); t.textContent = s; return t; }
+    // One rigid body from BODIES, placed with its pivot at p (analysis frame) and rotated CCW by angDeg.
+    function drawBody(layer, key, p, angDeg, color, o = {}) {
+      const a = S(p), g = el("g", { transform: `translate(${a[0].toFixed(2)} ${a[1].toFixed(2)}) rotate(${(-angDeg).toFixed(3)})` }, layer);
+      const ghost = !!o.ghost, b = BODIES[key];
+      const style = (kind) => ghost
+        ? { fill: "none", stroke: color, "stroke-width": 1.4, "stroke-dasharray": "5 4", opacity: 0.55 }
+        : kind === "plate" ? { fill: color, "fill-opacity": o.fillOpacity ?? 0.2, stroke: color, "stroke-width": 1.2, "stroke-opacity": 0.6 }
+        : kind === "motor" ? { fill: "#232b33", "fill-opacity": 0.75, stroke: "#9aa4ad", "stroke-width": 1, "stroke-opacity": 0.6 }
+        : { fill: "#323c46", "fill-opacity": 0.75, stroke: "#9aa4ad", "stroke-width": 0.8, "stroke-opacity": 0.6 };
+      for (const kind of ["plate", "motor", "rotor"]) if (b[kind]) el("path", { d: b[kind], "fill-rule": "evenodd", "vector-effect": "non-scaling-stroke", ...style(kind) }, g);
+      return g;
+    }
+    const angOf = (p, q) => deg(Math.atan2(q[1] - p[1], q[0] - p[0]));
+    // seat angle from level (+ = front up): the seat pair angle plus the plate (J2->M3) rotation from the reference
+    function drawPose(layer, s, tilt, opts) {
+      clear(layer);
+      if (!s) { clear(opts.ghost ? layers.markTarget : layers.labels); if (!opts.ghost) clear(layers.markCurrent); return; }
+      const g = geometry, m1 = [g.m1_x, g.m1_y], m2 = [g.m2_x, g.m2_y];
+      const ghost = !!opts.ghost, bad = !!opts.bad, c = (v) => bad ? "var(--err)" : (ghost ? "var(--accent)" : v);
+      drawBody(layer, "link2", m2, angOf(m2, s.j1), c("var(--link2)"), { ghost });
+      drawBody(layer, "seat", s.m3, tilt, c("var(--seat)"), { ghost });
+      drawBody(layer, "link4", s.m3, angOf(s.m3, s.j2), c("var(--link4)"), { ghost });
+      drawBody(layer, "link1", m1, angOf(m1, s.j2), c("var(--link1)"), { ghost });
+      drawBody(layer, "link3", s.j1, angOf(s.j1, s.j3), c("var(--link3)"), { ghost });
+      if (ghost) { clear(layers.markTarget); dot(s.m3, 9, bad ? "var(--err)" : "var(--accent)", layers.markTarget, { stroke: "#ffffff", "stroke-width": 2 }); return; }
+      const L = layers.labels; clear(L); // pins and names stay above the target ghost
+      for (const p of [s.j1, s.j2, s.j3]) dot(p, 4, "#e6edf3", L, { stroke: "#0b0f13", "stroke-width": 1 });
+      text(s.j1, "J1", L, { "font-weight": 600 }); text(s.j2, "J2", L, { "font-weight": 600 });
+      text([s.m3[0] + 4, s.m3[1] + 4], "M3", L, { "font-weight": 700, "paint-order": "stroke", stroke: "#0b0f13", "stroke-width": 3 });
+      clear(layers.markCurrent); dot(s.m3, 5, "#ffffff", layers.markCurrent, { stroke: "#0b0f13", "stroke-width": 1.5 }); // where M3 is now
+    }
+
+    // ======================= State =======================
+    let currentPairs = null;      // tracked pair positions from the device
+    let currentSolution = null;   // FK of the tracked positions
+    let target = { x: 0, y: 0 };  // x_rel / y_rel
+    let targetSolution = null, targetReachable = false, targetOk = false;
+    let lastTelemetry = 0, deviceState = null, motorsMeta = [];
+    let dragging = false, liveTimer = null, liveDirty = false;
+
+    function refreshTarget(x, y) {
+      target = { x, y };
+      const raw = solveIk(x + CAD_HOME[0], y + CAD_HOME[1]), s = raw ? applyRef(raw, reference) : null;
+      targetSolution = s; targetReachable = !!s;
+      const pairs = s ? pairsFromSolution(s) : null, inBox = s ? inDesignBox(s.m3) : false;
+      targetOk = targetReachable && inBox && withinLimits(pairs);
+      drawPose(layers.target, s, seatTilt, { ghost: true, bad: !targetOk });
+      if (!s) dot([x + CAD_HOME[0], y + CAD_HOME[1]], 9, "var(--err)", layers.markTarget, { stroke: "#ffffff", "stroke-width": 2 });
+      els.xInput.value = x.toFixed(1); els.yInput.value = y.toFixed(1);
+      els.targetStatus.className = targetOk ? "good" : "bad";
+      els.targetStatus.textContent = "target " + x.toFixed(0) + ", " + y.toFixed(0) + ": " + (!s ? "unreachable"
+        : targetOk ? "ok" : !inBox ? "outside design travel" : !withinPairLimits(pairs) ? "outside pair limits" : "outside operable range");
+      els.moveBtn.disabled = !transport || !targetOk || measuring || (typeof brakesEngaged !== "undefined" && brakesEngaged);
+      drawRoute();
+      if (targetOk && targetRoute && !targetRoute.length) { els.targetStatus.className = "bad"; els.targetStatus.textContent += " · no path inside the range"; }
+      push3d();
+    }
+    function refreshCurrent() {
+      currentSolution = currentPairs ? solveFkRef(-currentPairs[0], -currentPairs[1]) : null;
+      const tilt = currentPairs && currentSolution ? currentPairs[2] + (currentSolution.m3Angle - reference.m3) : 0;
+      currentTilt = tilt; push3d();
+      drawPose(layers.current, currentSolution, tilt, {});
+      if (currentSolution) {
+        const m = currentSolution.m3;
+        els.poseRel.textContent = (m[0] - CAD_HOME[0]).toFixed(1) + ", " + (m[1] - CAD_HOME[1]).toFixed(1) + " mm · tilt " + tilt.toFixed(1) + "°";
+      } else els.poseRel.textContent = currentPairs ? "(no FK solution)" : "–";
+      drawRoute();
+    }
+
+    // pointer -> analysis frame
+    function pointerToWorld(ev) {
+      const pt = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(svg.getScreenCTM().inverse());
+      return [pt.x, -pt.y];
+    }
+    svg.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      svg.setPointerCapture(ev.pointerId); dragging = true;
+      const p = pointerToWorld(ev); refreshTarget(p[0] - CAD_HOME[0], p[1] - CAD_HOME[1]);
+      if (els.liveDrag.checked && transport) { liveDirty = true; if (!liveTimer) liveTimer = setInterval(() => { if (liveDirty && targetOk) { liveDirty = false; sendMove(); } }, 250); }
+    });
+    svg.addEventListener("pointermove", (ev) => {
+      if (!dragging) return;
+      const p = pointerToWorld(ev); refreshTarget(p[0] - CAD_HOME[0], p[1] - CAD_HOME[1]); liveDirty = true;
+    });
+    const endDrag = (ev) => {
+      if (!dragging) return; dragging = false;
+      if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
+      if (transport && els.moveOnRelease.checked && targetOk) sendMove();
+      else if (transport && !targetOk) logLine("warn", "target not sent: " + els.targetStatus.textContent);
+    };
+    svg.addEventListener("pointerup", endDrag); svg.addEventListener("pointercancel", endDrag);
+    for (const input of [els.xInput, els.yInput]) input.addEventListener("change", () => refreshTarget(Number(els.xInput.value) || 0, Number(els.yInput.value) || 0));
+
+
+    // ======================= 3D view feed (app3d.js reads window.STEM3D) =======================
+    let currentTilt = 0;
+    const S3 = (window.STEM3D = window.STEM3D || { version: 0 });
+    function push3d() {
+      const sw = deviceState && deviceState.swivel;
+      const swNow = sw && sw.zeroValid && Number.isFinite(sw.seat) ? sw.seat : NaN;
+      S3.measured = currentSolution ? { theta1: currentSolution.theta1, theta2: currentSolution.theta2, tilt: currentTilt, swivel: swNow } : null;
+      S3.measuredLive = !!transport && !!deviceState && performance.now() - lastTelemetry < 3000;
+      S3.target = targetSolution ? { theta1: targetSolution.theta1, theta2: targetSolution.theta2, tilt: seatTilt, swivel: swivelTarget } : null;
+      S3.targetBad = !targetOk || swivelTargetBad();
+      S3.swivelLimits = swivelInfo ? [swivelInfo.min, swivelInfo.max] : [-90, 90];
+      S3.version++;
+    }
+    setInterval(() => { if (S3.measuredLive !== (!!transport && !!deviceState && performance.now() - lastTelemetry < 3000)) push3d(); }, 500);
+
+    // ======================= Seat swivel (protocol v5) =======================
+    // Seat degrees, + = the seat turns LEFT (CCW seen from above). Nothing moves until the
+    // protocol, direction and this boot's zero are confirmed (seat_swivel.hpp).
+    let swivelInfo = null, swivelTarget = 0;
+    const SW_FAULT = { 1: "seat outside the limits", 2: "seat not following the move", 3: "move did not arrive", 4: "holding seat drifted (pushed?)", 5: "reading jumped (motor rebooted?): zero lost", 6: "motor stopped answering" };
+    const SW_PROTO = { 0: "unknown", 2: "V2", 3: "V3" };
+    const swLim = () => swivelInfo ? [swivelInfo.min, swivelInfo.max] : [-90, 90];
+    function swivelTargetBad() { const [lo, hi] = swLim(); return !Number.isFinite(swivelTarget) || swivelTarget < lo || swivelTarget > hi; }
+    function swReady(sw) { return !!sw && sw.probed && sw.confirmed !== 0 && (sw.detected === 0 || sw.detected === sw.confirmed) && sw.direction !== 0 && sw.zeroValid && !sw.fault; }
+    function setSwivelTarget(deg, fromRing) {
+      const [lo, hi] = swLim();
+      swivelTarget = Math.round(Math.max(lo, Math.min(hi, Number(deg) || 0)));
+      els.swTarget.value = swivelTarget; els.swTargetNum.value = swivelTarget;
+      push3d();
+    }
+    function swSend(type, payload) { send(type, payload); }
+    const swF32s = (a, b) => enc.f32s(a, b);
+    function swivelGo() {
+      const sw = deviceState && deviceState.swivel;
+      if (!swReady(sw)) { logLine("warn", "swivel not ready: " + els.swStatus.textContent); return; }
+      if (swivelTargetBad()) { logLine("warn", "swivel target outside the limits"); return; }
+      logLine("tx", "swivel to " + swivelTarget.toFixed(0) + "° at " + (Number(els.swSpeed.value) || 0) + " °/s");
+      swSend(T.SWIVEL_MOVE, swF32s(swivelTarget, Number(els.swSpeed.value) || 0));
+    }
+    S3.onSwivelDrag = (deg, done) => {
+      setSwivelTarget(deg, true);
+      if (done && els.swGoOnRelease.checked && transport) swivelGo();
+    };
+    els.swTarget.addEventListener("input", () => setSwivelTarget(els.swTarget.value));
+    els.swTargetNum.addEventListener("change", () => setSwivelTarget(els.swTargetNum.value));
+    els.swTargetNum.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { setSwivelTarget(els.swTargetNum.value); swivelGo(); } });
+    els.swGo.addEventListener("click", swivelGo);
+    els.swFront.addEventListener("click", () => setSwivelTarget(0));
+    document.querySelectorAll("[data-swjog]").forEach((b) => b.addEventListener("click", () => {
+      const d = Number(b.dataset.swjog); logLine("tx", "swivel jog " + (d > 0 ? "+" : "") + d + "°");
+      swSend(T.SWIVEL_JOG, swF32s(d, 0));
+    }));
+    els.swProtoV2.addEventListener("click", () => { if (window.confirm("Confirm the seat swivel speaks MyActuator protocol V2 (motor-shaft units)?\n\nCheck the label / MyActuator tool first: the wrong choice scales every move by 36.")) swSend(T.SWIVEL_SETUP, new Uint8Array([2, 2])); });
+    els.swProtoV3.addEventListener("click", () => { if (window.confirm("Confirm the seat swivel speaks MyActuator protocol V3 (output-shaft units)?\n\nCheck the label / MyActuator tool first: the wrong choice scales every move by 36.")) swSend(T.SWIVEL_SETUP, new Uint8Array([2, 3])); });
+    els.swDirJog.addEventListener("click", () => { logLine("tx", "swivel direction test: jog +2°"); swSend(T.SWIVEL_JOG, swF32s(2, 0)); });
+    els.swDirLeft.addEventListener("click", () => swSend(T.SWIVEL_SETUP, new Uint8Array([1, 1])));
+    els.swDirRight.addEventListener("click", () => swSend(T.SWIVEL_SETUP, new Uint8Array([1, 0xFF])));
+    els.swZeroHere.addEventListener("click", () => { if (window.confirm("Is the seat facing straight forward right now? This becomes the swivel's 0°.")) swSend(T.SWIVEL_ZERO, new Uint8Array([0])); });
+    els.swZeroKeep.addEventListener("click", () => {
+      const sw = deviceState && deviceState.swivel, at = sw && Number.isFinite(sw.savedZeroSeat) ? sw.savedZeroSeat.toFixed(1) + "°" : "?";
+      if (window.confirm("Keep the saved zero? With it the seat reads " + at + " now.\n\nOnly if the real seat is at that angle (the 3D view shows it there once kept).")) swSend(T.SWIVEL_ZERO, new Uint8Array([1]));
+    });
+    els.swClear.addEventListener("click", () => swSend(T.SWIVEL_SETUP, new Uint8Array([3, 0])));
+    function renderSwivel() {
+      const sw = deviceState && deviceState.swivel, on = !!transport;
+      const fmt = (v, d = 1) => Number.isFinite(v) ? (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(d) : "–";
+      let text, cls = "muted";
+      if (!on) text = "not connected";
+      else if (!swivelInfo || !sw) text = "no swivel in this firmware (protocol < v5)";
+      else if (!sw.probed) { text = "motor " + swivelInfo.id + " never answered (unpowered / not on the bus?)"; cls = "warn"; }
+      else {
+        const parts = [sw.answered ? "answering" : "NOT answering"];
+        parts.push(sw.zeroValid ? "seat " + fmt(sw.seat) + "°" : "seat ? (no zero)");
+        if (Number.isFinite(sw.target) && sw.moving) parts.push("→ " + fmt(sw.target) + "°");
+        if (sw.rateMode) parts.push("joystick");
+        parts.push(sw.tempC + " °C · " + sw.currentA.toFixed(2) + " A");
+        text = parts.join(" · "); cls = sw.fault ? "bad" : sw.answered ? "good" : "warn";
+        if (sw.fault) text = "STOPPED: " + (SW_FAULT[sw.fault] || ("fault " + sw.fault)) + " · " + text;
+      }
+      els.swStatus.textContent = text; els.swStatus.className = cls;
+      els.swivelPanel.classList.toggle("fault", !!(sw && sw.fault));
+      // setup steps
+      const protoOk = sw && sw.confirmed !== 0 && (sw.detected === 0 || sw.detected === sw.confirmed);
+      const dirOk = sw && sw.direction !== 0, zeroOk = sw && sw.zeroValid;
+      els.swSetup.hidden = !on || !sw || !sw.probed || (protoOk && dirOk && zeroOk);
+      if (sw) {
+        const det = sw.detected ? "motor says " + SW_PROTO[sw.detected] + (swivelInfo && swivelInfo.model ? " (" + swivelInfo.model + ")" : "") : "motor did not identify itself (V2 drivers don't)";
+        els.swProtoText.innerHTML = protoOk ? '<span class="done">' + SW_PROTO[sw.confirmed] + " ✓</span>" : det + (sw.confirmed ? " · saved " + SW_PROTO[sw.confirmed] + " disagrees" : " · confirm after checking the label");
+        els.swProtoV2.hidden = els.swProtoV3.hidden = protoOk;
+        els.swDirText.innerHTML = dirOk ? '<span class="done">saved (' + (sw.direction > 0 ? "motor + = left" : "motor + = right") + ") ✓</span>" : "";
+        for (const b of [els.swDirJog, els.swDirLeft, els.swDirRight]) { b.hidden = dirOk; b.disabled = !protoOk || brakesEngaged; }
+        els.swZeroText.innerHTML = zeroOk ? '<span class="done">confirmed ✓</span>' : sw.savedZero && Number.isFinite(sw.savedZeroSeat) ? "saved zero would read " + fmt(sw.savedZeroSeat) + "°" : "";
+        els.swZeroHere.hidden = els.swZeroKeep.hidden = !!zeroOk;
+        els.swZeroHere.disabled = !protoOk || !dirOk;
+        els.swZeroKeep.disabled = !protoOk || !dirOk || !sw.savedZero;
+      }
+      const ready = on && swReady(sw) && !brakesEngaged;
+      els.swGo.disabled = !ready || swivelTargetBad();
+      els.swFront.disabled = !on;
+      // jogs: allowed before a zero (<= 10°, for the direction test and to bring the seat to the front)
+      const jogOk = on && sw && sw.probed && protoOk && !sw.fault && !brakesEngaged;
+      document.querySelectorAll("[data-swjog]").forEach((b) => { b.disabled = !jogOk; });
+      els.swClear.hidden = !(sw && sw.fault); els.swClear.disabled = !on;
+      els.swGo.title = ready ? "" : brakesEngaged ? "release the brakes first" : "finish the setup steps above";
+    }
+
+    // ======================= Protocol encode / decode =======================
+    const enc = {
+      f32s: (...vals) => { const b = new Uint8Array(4 * vals.length), dv = new DataView(b.buffer); vals.forEach((v, i) => dv.setFloat32(4 * i, v, true)); return b; },
+      setPair: (pair, degrees, rpm) => { const b = new Uint8Array(9), dv = new DataView(b.buffer); b[0] = pair; dv.setFloat32(1, degrees, true); dv.setFloat32(5, rpm, true); return b; },
+      zero: (pair, align) => new Uint8Array([pair, align ? 1 : 0]),
+      streaming: (enable, period) => { const b = new Uint8Array(3); b[0] = enable ? 1 : 0; new DataView(b.buffer).setUint16(1, period, true); return b; },
+      torqueLimit: (permille) => { const b = new Uint8Array(2); new DataView(b.buffer).setUint16(0, permille, true); return b; },
+    };
+    class Reader {
+      constructor(p) { this.p = p; this.dv = new DataView(p.buffer, p.byteOffset, p.byteLength); this.i = 0; }
+      need(n) { if (this.i + n > this.p.length) throw new Error("truncated payload"); }
+      u8() { this.need(1); return this.p[this.i++]; }
+      i8() { this.need(1); return this.dv.getInt8(this.i++); }
+      u16() { this.need(2); const v = this.dv.getUint16(this.i, true); this.i += 2; return v; }
+      i16() { this.need(2); const v = this.dv.getInt16(this.i, true); this.i += 2; return v; }
+      u32() { this.need(4); const v = this.dv.getUint32(this.i, true); this.i += 4; return v; }
+      f32() { this.need(4); const v = this.dv.getFloat32(this.i, true); this.i += 4; return v; }
+      str() { const n = this.u8(); this.need(n); const s = new TextDecoder().decode(this.p.subarray(this.i, this.i + n)); this.i += n; return s; }
+      rest() { return new TextDecoder().decode(this.p.subarray(this.i)); }
+    }
+    function decodeInfo(p) {
+      const r = new Reader(p), info = { version: r.u8(), project: r.str(), fw: r.str(), build: r.str(), idf: r.str(), pairs: [] };
+      const n = r.u8();
+      for (let i = 0; i < n; i++) info.pairs.push({ index: r.u8(), name: r.str(), primary: r.u8(), secondary: r.u8(), min: r.f32(), max: r.f32() });
+      const g = {}; for (const k of ["m1_x","m1_y","m2_x","m2_y","j4_x","j4_y","bar_m3_j2","bar_m3_j3","bar_m3_j5","bar_j1_j3","j5_perp","crank1","crank2"]) g[k] = r.f32();
+      info.geometry = g;
+      info.reference = { x: r.f32(), y: r.f32(), m1: r.f32(), m2: r.f32(), m3: r.f32() };
+      info.moveRpm = r.f32(); info.setRpm = r.f32(); info.maxRpm = r.f32(); info.period = r.u16(); info.streaming = r.u8() !== 0;
+      // v2 (protocol version >= 2, and the bytes are there): the torque limit in force and the device's ceiling
+      if (info.version >= 2 && r.p.length - r.i >= 4) { info.torqueLimit = r.u16(); info.torqueCeiling = r.u16(); info.ratedTorqueMnm = r.p.length - r.i >= 4 ? r.u32() : 0; }
+      // v5: the seat swivel (motor id 0 = none in this build)
+      if (info.version >= 5 && r.p.length - r.i >= 26) {
+        info.swivel = { id: r.u8(), ratio: r.f32(), min: r.f32(), max: r.f32(), speed: r.f32(), maxSpeed: r.f32(), model: r.str(), fwDate: r.u32() };
+        if (!info.swivel.id) info.swivel = null;
+      }
+      return info;
+    }
+    function decodeState(p) {
+      const r = new Reader(p), s = { uptime: r.u32(), flags: r.u8(), targetX: r.f32(), targetY: r.f32(), poseX: r.f32(), poseY: r.f32(), pairs: [r.f32(), r.f32(), r.f32()], seatTilt: r.f32(), motors: [] };
+      const n = r.u8();
+      // V3 motor record (stem_protocol.hpp): u8 id, u8 ok, u16 statusword, u16 error_code, f32 position deg (live, 0x6064);
+      // protocol v2 appends i16 torque permille, f32 velocity deg/s per motor and a 21-byte CAN block after the motors
+      // (a v1 device sends 10 bytes per motor and nothing after): told apart by the payload length.
+      const V1_MOTOR = 10, V2_MOTOR = 16, CAN_BLOCK = 21;
+      const v2 = (p.length - r.i) >= n * V2_MOTOR + CAN_BLOCK;
+      for (let i = 0; i < n; i++) {
+        const m = { id: r.u8(), ok: r.u8() !== 0, statusword: r.u16(), errorCode: r.u16(), tracked: r.f32(), torque: null, velocity: null };
+        if (v2) { m.torque = r.i16(); m.velocity = r.f32(); }
+        s.motors.push(m);
+      }
+      if (v2) s.can = { state: r.u8(), tec: r.u16(), rec: r.u16(), busErrors: r.u32(), busOffCount: r.u32(), signalErrors: r.u32(), ackErrors: r.u32() };
+      // protocol v3: output torque sensor block after the CAN block, u8 ok + f32 Nm per motor (0x27BD)
+      for (const m of s.motors) m.sensor = null;
+      if (v2 && (p.length - r.i) >= n * 5) for (const m of s.motors) { const ok = r.u8() !== 0, nm = r.f32(); m.sensor = ok ? nm : null; }
+      // protocol v5: seat swivel block (stem_protocol.hpp swivel_flags::)
+      s.swivel = null;
+      if (v2 && (p.length - r.i) >= 30) {
+        const f = r.u8();
+        s.swivel = { answered: !!(f & 1), zeroValid: !!(f & 2), moving: !!(f & 4), rateMode: !!(f & 8), savedZero: !!(f & 16), probed: !!(f & 32),
+                     fault: r.u8(), direction: r.i8(), confirmed: r.u8(), detected: r.u8(), seat: r.f32(), target: r.f32(), savedZeroSeat: r.f32(),
+                     output: r.f32(), tempC: r.i8(), currentA: r.f32(), speed: r.f32() };
+      }
+      return s;
+    }
+
+    // ======================= Session =======================
+    let discoveryResolve = null;
+    function send(type, payload) {
+      if (!transport) return;
+      transport.send(buildFrame(type, payload)).catch(e => { logLine("err", "send failed: " + (e.message || e)); });
+    }
+    function sendMove() {
+      const rpm = Number(els.rpmInput.value) || 0;
+      const d = toDevice(target.x, target.y);
+      send(T.MOVE_TO, enc.f32s(d[0], d[1], rpm));
+    }
+    async function checkModulePresent() {
+      if (!transport) return;
+      const payload = await new Promise((resolve) => {
+        let timer = null;
+        const settle = (p) => { clearTimeout(timer); if (discoveryResolve === settle) discoveryResolve = null; resolve(p); };
+        timer = setTimeout(() => settle(null), DISCOVERY_TIMEOUT_MS);
+        discoveryResolve = settle;
+        transport.send(buildFrame(T_LIST_MODULES, null, MODULE_DISCOVERY)).catch(() => settle(null));
+      });
+      if (!payload) { els.devModules.textContent = "(no discovery reply)"; return; }
+      let info; try { info = parseDiscovery(payload); } catch (_) { return; }
+      els.devModules.textContent = info.modules.map(m => m.name + " (#" + m.id + ")").join(", ") || "none";
+      if (info.modules.some(m => m.id === MODULE)) logLine("sys", "Device '" + info.device + "' advertises " + info.modules.length + " module(s); STEM module present.");
+      else logLine("warn", "This device does not advertise the STEM module (7). Detected: " + els.devModules.textContent);
+    }
+
+    function onFrame(f) {
+      if (f.module === MODULE_DISCOVERY && f.reply && f.type === T_LIST_MODULES) { if (discoveryResolve) { discoveryResolve(f.payload); discoveryResolve = null; } return; }
+      if (f.module !== MODULE || !f.reply) return;
+      try {
+        if (f.type === T.TELEMETRY || f.type === T.STATE) onState(decodeState(f.payload), f.type === T.TELEMETRY);
+        else if (f.type === T.INFO) onInfo(decodeInfo(f.payload));
+        else if (f.type === T.MOVED) { const r = new Reader(f.payload); const [x, y] = fromDevice(r.f32(), r.f32()), pairs = [r.f32(), r.f32(), r.f32()];
+          logLine("ok", "moving to x_rel " + x.toFixed(1) + ", y_rel " + y.toFixed(1) + " -> pairs " + pairs.map(v => v.toFixed(2)).join(" / ") + "°"); }
+        else if (f.type === T.OK) { const r = new Reader(f.payload); const req = r.u8(), value = r.u32();
+          logLine("ok", (REQ_NAME[req] || ("0x" + req.toString(16))) + " ok" + (req === T.SET_STREAMING ? " (period " + value + " ms)" : req === T.SET_TORQUE_LIMIT ? " (" + (torqueNm() ? pmToNm(value).toFixed(2) + " Nm = " : "") + value + " ‰ of rated on every motor)" : ""));
+          if (req === T.SET_TORQUE_LIMIT) { torqueLimit = value; renderTorque(); }
+          if (req === T.SET_MOTOR_ZERO) { const b = new DataView(new ArrayBuffer(4)); b.setUint32(0, value, true); balReply({ zeroChange: b.getFloat32(0, true) }); } }
+        else if (f.type === T.ERROR) { const r = new Reader(f.payload); const req = r.u8(), code = r.u32(), msg = r.rest(); logLine("err", (REQ_NAME[req] || ("0x" + req.toString(16))) + " error " + code + ": " + msg);
+          if (req === T.NUDGE || req === T.SET_MOTOR_ZERO) balReply({ error: msg }); }
+        else if (f.type === T.NUDGE_RESULT) balReply({ nudge: decodeNudge(f.payload) });
+        else if (f.type === T.IK_RESULT) { const r = new Reader(f.payload); const [x, y] = fromDevice(r.f32(), r.f32()), reach = r.u8(), ok = r.u8(); logLine("sys", "device IK (" + x.toFixed(1) + ", " + y.toFixed(1) + "): " + (reach ? (ok ? "reachable, within limits" : "reachable, outside limits") : "unreachable")); }
+      } catch (e) { logLine("err", "malformed frame type 0x" + f.type.toString(16) + ": " + (e.message || e)); }
+    }
+    function onInfo(info) {
+      els.devName.textContent = info.project; els.devFw.textContent = info.fw; els.devBuild.textContent = info.build; els.devIdf.textContent = info.idf;
+      geometry = info.geometry; reference = info.reference;
+      if (info.pairs.length) { pairLimits = info.pairs.map(p => ({ min: p.min, max: p.max })); motorsMeta = info.pairs; }
+      els.rpmInput.value = info.moveRpm; els.rpmInput.max = info.maxRpm;
+      if (info.torqueLimit !== undefined) {
+        // rated torque not read yet (drives unpowered at boot): PHU-25H-110 rated 1.6 Nm, so the control stays in Nm
+        torqueLimit = info.torqueLimit; torqueCeiling = info.torqueCeiling; ratedTorqueMnm = info.ratedTorqueMnm || 1600;
+        if (!info.ratedTorqueMnm) logLine("warn", "rated torque not reported by the drives yet: assuming 1.60 Nm (PHU-25H-110)");
+        els.torqueUnit.textContent = torqueNm() ? "torque limit Nm" : "torque limit ‰";
+        els.torqueInput.step = torqueNm() ? "0.1" : "10";
+        els.torqueInput.value = torqueNm() ? Number(pmToNm(torqueLimit).toFixed(2)) : torqueLimit;
+        els.torqueInput.max = torqueNm() ? Number(pmToNm(torqueCeiling).toFixed(2)) : torqueCeiling;
+      } else { torqueLimit = null; torqueCeiling = null; ratedTorqueMnm = 0; }
+      renderTorque();
+      if (info.version < PROTOCOL_VERSION) logLine("warn", "device protocol v" + info.version + " is older than this console (v" + PROTOCOL_VERSION + "): newer readouts (torque sensor, torque limit, CAN status) may show –");
+      logLine("sys", "info: " + info.project + " " + info.fw + " · protocol v" + info.version + " · reference (" + reference.x + ", " + reference.y + ") · pair limits " + pairLimits.map(l => "[" + l.min + ", " + l.max + "]").join(" ") + "°");
+      swivelInfo = info.swivel || null;
+      if (swivelInfo) { for (const e of [els.swTarget, els.swTargetNum]) { e.min = swivelInfo.min; e.max = swivelInfo.max; }
+        els.swSpeed.max = swivelInfo.maxSpeed; els.swSpeed.value = swivelInfo.speed;
+        logLine("sys", "seat swivel: motor " + swivelInfo.id + ", limits " + swivelInfo.min + "…" + swivelInfo.max + "°, ratio " + swivelInfo.ratio.toFixed(2) + (swivelInfo.model ? ", model " + swivelInfo.model : "")); }
+      drawStatic(); renderPairs(); renderTorques(deviceState ? deviceState.motors : null); refreshTarget(target.x, target.y); refreshCurrent(); renderSwivel();
+    }
+    function onState(s, isTelemetry) {
+      deviceState = s; lastTelemetry = performance.now();
+      currentPairs = s.pairs; refreshCurrent();
+      if (s.seatTilt !== seatTilt) { seatTilt = s.seatTilt; if (!dragging) refreshTarget(target.x, target.y); }
+      els.tiltNow.textContent = "device: " + s.seatTilt.toFixed(1) + "°";
+      if (s.flags & FLAG.TARGET_VALID) { /* keep the user's target; show the device's in the log only on change */ }
+      // DS402 statusword bit 10 = target reached (profile position): clear while a move is in progress
+      const moving = s.motors.some(m => m.ok && (m.statusword & 0x0400) === 0 && (m.statusword & 0x0004) !== 0);
+      els.motion.className = moving ? "good" : "muted"; els.motion.textContent = (moving ? "moving" : "idle") + (s.flags & FLAG.CAN_OK ? "" : " · CAN DOWN") + (s.flags & FLAG.CAN_BUS_OFF ? " · CAN BUS OFF" : "") + (s.flags & FLAG.MOTORS_OK ? "" : " · motor status missing");
+      renderPairs(); renderMotors(s.motors); renderTorques(s.motors); renderCan(s); onMeasureState(s); renderBrakes(s); tourOnState(s); renderTour(); renderBal(); renderSwivel(); push3d();
+      // DS402 statusword bit 3 = Fault: offer the reset while any motor reports one
+      const anyFault = s.motors.some(m => m.ok && (m.statusword & 0x0008) !== 0);
+      els.resetFaultBtn.disabled = !transport || !anyFault; els.resetFaultBtn.className = anyFault ? "danger" : "";
+      if (!isTelemetry) logLine("sys", "state: pairs " + s.pairs.map(v => v.toFixed(2)).join(" / ") + "° · uptime " + (s.uptime / 1000).toFixed(0) + " s");
+    }
+    // The rows are built once per connection / pair layout; telemetry only refreshes the angle readouts, so an
+    // angle being typed into a pair's box is not wiped by the next telemetry frame.
+    let pairsKey = null, pairValueEls = [];
+    function renderPairs() {
+      const key = (transport ? "on" : "off") + "|" + JSON.stringify(motorsMeta) + "|" + JSON.stringify(pairLimits);
+      if (key === pairsKey && pairValueEls.length === PAIR_NAMES.length) {
+        PAIR_NAMES.forEach((_, i) => { pairValueEls[i].textContent = currentPairs ? currentPairs[i].toFixed(2) + "°" : "–"; });
+        return;
+      }
+      pairsKey = key; pairValueEls = [];
+      els.pairs.innerHTML = "";
+      PAIR_NAMES.forEach((name, i) => {
+        const meta = motorsMeta[i];
+        const n = document.createElement("div"); n.className = "name"; n.textContent = name + (meta ? " (" + meta.primary + "/" + meta.secondary + ")" : ""); els.pairs.appendChild(n);
+        const v = document.createElement("div"); v.className = "val"; v.textContent = currentPairs ? currentPairs[i].toFixed(2) + "°" : "–"; els.pairs.appendChild(v); pairValueEls.push(v);
+        const inp = document.createElement("input"); inp.type = "number"; inp.step = "1"; inp.value = "0"; inp.placeholder = "deg"; inp.style.width = "80px"; inp.min = pairLimits[i].min; inp.max = pairLimits[i].max;
+        inp.title = "Pair position in degrees for Set (CLI: set " + name + " <deg>)"; els.pairs.appendChild(inp);
+        const setBtn = document.createElement("button"); setBtn.textContent = "Set " + name; setBtn.disabled = !transport;
+        setBtn.title = "Drive this pair alone to the angle on the left, no IK (CLI: set " + name + " <deg>) - e.g. to bring the linkage to the calibration pose before Zero";
+        setBtn.addEventListener("click", () => send(T.SET_PAIR, enc.setPair(i, Number(inp.value) || 0, 0))); els.pairs.appendChild(setBtn);
+        inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") setBtn.click(); });
+        const zeroBtn = document.createElement("button"); zeroBtn.textContent = "Zero"; zeroBtn.disabled = !transport;
+        zeroBtn.addEventListener("click", () => send(T.ZERO, enc.zero(i, false))); els.pairs.appendChild(zeroBtn);
+        const alignBtn = document.createElement("button"); alignBtn.textContent = "Zero-align"; alignBtn.disabled = !transport;
+        alignBtn.title = "Same as the CLI zero_align: drive both motors of the pair to their encoder zero, then zero the pair";
+        alignBtn.addEventListener("click", () => { if (window.confirm("Zero-align the " + name + " pair? Both motors will MOVE to their encoder zero, then the pair is zeroed.")) send(T.ZERO, enc.zero(i, true)); });
+        els.pairs.appendChild(alignBtn);
+      });
+    }
+    // DS402 state from the statusword's low bits (same table as EyouMotor::ds402_state_name)
+    function ds402StateName(sw) {
+      switch (sw & 0x006F) {
+        case 0x0000: return "Not ready";
+        case 0x0040: return "Switch on disabled";
+        case 0x0021: return "Ready to switch on";
+        case 0x0023: return "Switched on";
+        case 0x0027: return "Operation enabled";
+        case 0x0007: return "Quick stop";
+        case 0x000F: return "Fault reaction";
+        case 0x0008: return "Fault";
+        default: return "?";
+      }
+    }
+    function renderMotors(motors) {
+      els.motors.innerHTML = "";
+      for (const m of motors) {
+        const tr = document.createElement("tr");
+        const faulted = m.ok && (m.statusword & 0x0008) !== 0;
+        const cells = [m.id, m.ok ? ds402StateName(m.statusword) : "no reply",
+                       m.ok ? (m.errorCode ? "0x" + m.errorCode.toString(16).padStart(4, "0") : "–") : "–",
+                       m.tracked.toFixed(2), m.velocity === null ? "–" : m.velocity.toFixed(1)];
+        cells.forEach((c, i) => { const td = document.createElement("td"); td.textContent = c;
+          if (i === 1 && (!m.ok || faulted)) td.className = "bad"; if (i === 2 && m.errorCode) td.className = "bad"; tr.appendChild(td); });
+        if (m.ok) tr.title = "statusword 0x" + m.statusword.toString(16).padStart(4, "0");
+        els.motors.appendChild(tr);
+      }
+    }
+    // Per-motor torque readouts, grouped by pair: motor side (0x6077, ‰ of rated -> Nm) and output sensor (0x27BD, Nm).
+    // "axis" = primary - secondary: the two motors of a pair face each other, so a shared push reads with opposite signs.
+    const DEFAULT_PAIRS = [{ name: "M1_Seat", primary: 102, secondary: 101 }, { name: "M2_Seat", primary: 104, secondary: 103 }, { name: "M3_Seat", primary: 106, secondary: 105 }];
+    let torqueEls = null, torqueKey = null;
+    function renderTorques(motors) {
+      const meta = motorsMeta.length ? motorsMeta : DEFAULT_PAIRS, key = JSON.stringify(meta);
+      if (key !== torqueKey) {
+        torqueKey = key; torqueEls = {}; els.torques.innerHTML = "";
+        for (const p of meta) {
+          const box = document.createElement("div"); box.className = "tpair";
+          box.innerHTML = '<div class="pname"></div><div class="tgrid"><span></span><span class="h">motor</span><span class="h">sensor</span></div>';
+          box.querySelector(".pname").textContent = p.name + " pair";
+          const grid = box.querySelector(".tgrid"), add = (cls, txt) => { const e = document.createElement("span"); e.className = cls; e.textContent = txt; grid.appendChild(e); return e; };
+          for (const id of [p.primary, p.secondary].sort((a, b) => a - b)) {
+            add("id", String(id)); torqueEls[id] = { motor: add("v", "–"), sensor: add("v", "–") };
+          }
+          add("axis", "axis"); torqueEls["axis" + p.name] = { motor: add("axis v", "–"), sensor: add("axis v", "–") };
+          els.torques.appendChild(box);
+        }
+      }
+      const byId = (id) => motors ? motors.find(m => m.id === id) : null;
+      const motorNm = (m) => !m || m.torque === null ? null : (torqueNm() ? pmToNm(m.torque) : m.torque);
+      const sensorNm = (m) => !m || m.sensor === null || m.sensor === undefined ? null : m.sensor;
+      const fmt = (v) => v === null ? "–" : (torqueNm() ? v.toFixed(2) : String(Math.round(v)) + " ‰");
+      for (const p of meta) {
+        const a = byId(p.primary), b = byId(p.secondary);
+        for (const m of [a, b]) if (m && torqueEls[m.id]) {
+          torqueEls[m.id].motor.textContent = fmt(motorNm(m));
+          torqueEls[m.id].motor.className = "v" + (torqueLimit && m.torque !== null && Math.abs(m.torque) >= 0.9 * torqueLimit ? " warn" : "");
+          torqueEls[m.id].sensor.textContent = sensorNm(m) === null ? "–" : sensorNm(m).toFixed(2);
+        }
+        const ax = torqueEls["axis" + p.name], ma = motorNm(a), mb = motorNm(b), sa = sensorNm(a), sb = sensorNm(b);
+        ax.motor.textContent = ma === null || mb === null ? "–" : fmt(ma - mb);
+        ax.sensor.textContent = sa === null || sb === null ? "–" : (sa - sb).toFixed(2);
+      }
+    }
+    function renderTorque() {
+      if (torqueLimit === null) els.torqueNow.textContent = "limit –";
+      else if (torqueNm()) els.torqueNow.textContent = "limit " + pmToNm(torqueLimit).toFixed(2) + " Nm (" + torqueLimit + " ‰)";
+      else els.torqueNow.textContent = "limit " + torqueLimit + " ‰";
+      els.torqueNow.title = torqueCeiling === null ? "" : "Max torque 0x6072 on every motor; ceiling " + (torqueNm() ? pmToNm(torqueCeiling).toFixed(2) + " Nm" : torqueCeiling + " ‰");
+      els.torqueBtn.disabled = !transport || torqueLimit === null;
+    }
+    function renderCan(s) {
+      if (!s.can) { els.canState.textContent = "– (protocol v1)"; els.canCounters.textContent = "–"; return; }
+      const c = s.can, name = CAN_STATE[c.state] || "?";
+      els.canState.textContent = name + (c.busOffCount ? " · bus-off " + c.busOffCount + "× since start" : "");
+      els.canState.className = c.state === 4 ? "bad" : (c.state === 2 || c.state === 3) ? "warn" : "";
+      const hints = [];
+      if (c.signalErrors) hints.push("signal integrity");
+      if (c.ackErrors) hints.push("frames not acknowledged");
+      els.canCounters.textContent = "TEC " + c.tec + " · REC " + c.rec + " · bus errors " + c.busErrors + " · stuff/form/bit " + c.signalErrors + " · ack " + c.ackErrors + (hints.length ? " — " + hints.join(", ") : "");
+      els.canCounters.className = (c.signalErrors || c.ackErrors) ? "warn" : "";
+    }
+    setInterval(() => {
+      if (!transport || !els.stream.checked) { els.telemAge.textContent = ""; return; }
+      const age = lastTelemetry ? (performance.now() - lastTelemetry) / 1000 : Infinity;
+      els.telemAge.textContent = age > 3 ? "telemetry stale (" + (isFinite(age) ? age.toFixed(0) + " s" : "none yet") + ")" : "live";
+      els.telemAge.style.color = age > 3 ? "var(--warn)" : "var(--ok)";
+    }, 500);
+
+    // ======================= Measure mode =======================
+    // Drives off, brakes holding, every drive in the chosen mode; the firmware keeps polling the
+    // output torque sensors (0x27BD) with the telemetry. The trend plots each axis's sensor sum.
+    let measuring = false, measureBusy = false;
+    const TREND_S = 30, trend = []; // { t, axes: [M1_Seat, M2_Seat, M3_Seat] | null per axis, pose, tilt }
+    const captures = [];
+    function axisSums(motors) {
+      const meta = motorsMeta.length ? motorsMeta : DEFAULT_PAIRS;
+      return meta.map(p => { const a = motors.find(m => m.id === p.primary), b = motors.find(m => m.id === p.secondary);
+        return a && b && a.sensor != null && b.sensor != null ? a.sensor - b.sensor : null; });
+    }
+    function onMeasureState(s) {
+      const on = !!(s.flags & FLAG.MEASURING);
+      if (on !== measuring) logLine(on ? "warn" : "ok", on ? "measure mode ON: drives off, brakes holding" : "measure mode off: drives enabled");
+      measuring = on; renderMeasure();
+      const now = performance.now() / 1000;
+      trend.push({ t: now, axes: axisSums(s.motors), pose: currentSolution ? [currentSolution.m3[0] - CAD_HOME[0], currentSolution.m3[1] - CAD_HOME[1]] : null,
+                   tilt: currentPairs && currentSolution ? currentPairs[2] + (currentSolution.m3Angle - reference.m3) : null });
+      while (trend.length && trend[0].t < now - TREND_S) trend.shift();
+      drawTrend();
+    }
+    function renderMeasure() {
+      els.measureBtn.disabled = !transport || measureBusy;
+      els.measureBtn.textContent = measuring ? "Exit measure mode (re-enable drives)" : "Enter measure mode";
+      els.measureBtn.className = measuring ? "primary" : "";
+      els.measureMode.disabled = measuring;
+      els.measureState.className = "mpill" + (measuring ? " on" : "");
+      els.measureState.textContent = measuring ? "ON · brakes holding · moves blocked" : "off";
+      els.measurePanel.classList.toggle("on", measuring);
+      els.captureBtn.disabled = !transport || !trend.length;
+      els.copyCsvBtn.disabled = els.clearCapBtn.disabled = !captures.length;
+      for (const b of [els.moveBtn, els.homeBtn, els.tiltBtn]) if (measuring) b.disabled = true;
+    }
+    function drawTrend() {
+      const c = els.trend, dpr = window.devicePixelRatio || 1, w = c.clientWidth || 800, h = c.clientHeight || 190;
+      if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+      const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+      const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+      const colors = [css("--link1"), css("--link2"), css("--link4")];
+      let max = 1; for (const p of trend) for (const v of p.axes) if (v != null) max = Math.max(max, Math.abs(v));
+      max = Math.ceil(max * 1.15);
+      const L = 44, R = 8, T = 8, B = 18, now = trend.length ? trend[trend.length - 1].t : 0;
+      const X = (t) => L + (w - L - R) * (1 - (now - t) / TREND_S), Y = (v) => T + (h - T - B) * (0.5 - v / (2 * max));
+      g.font = "11px ui-sans-serif, system-ui, sans-serif"; g.fillStyle = "#6b7885"; g.strokeStyle = "#1c242c"; g.lineWidth = 1;
+      for (const v of [-max, -max / 2, 0, max / 2, max]) { g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(w - R, Y(v)); g.strokeStyle = v === 0 ? "#2f3d4a" : "#1c242c"; g.stroke();
+        g.fillText((Math.abs(v) < 10 ? v.toFixed(1) : v.toFixed(0)), 4, Y(v) + 4); }
+      for (let s = 0; s <= TREND_S; s += 10) g.fillText("-" + s + " s", X(now - s) - 14, h - 4);
+      colors.forEach((col, k) => { g.strokeStyle = col; g.lineWidth = 2; g.beginPath(); let pen = false;
+        for (const p of trend) { const v = p.axes[k]; if (v == null) { pen = false; continue; } pen ? g.lineTo(X(p.t), Y(v)) : g.moveTo(X(p.t), Y(v)); pen = true; }
+        g.stroke(); });
+      if (!trend.some(p => p.axes.some(v => v != null))) { g.fillStyle = "#6b7885"; g.fillText("no sensor readings yet (\u2013 in the torque table = the sensor did not answer)", L + 8, T + 16); }
+    }
+    function capture() {
+      const now = performance.now() / 1000, win = trend.filter(p => p.t >= now - 1.0);
+      if (!win.length) return;
+      const avg = [0, 1, 2].map(k => { const v = win.map(p => p.axes[k]).filter(x => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; });
+      const last = win[win.length - 1];
+      const perMotor = deviceState ? deviceState.motors.map(m => [m.id, m.sensor]) : [];
+      captures.push({ n: captures.length + 1, time: new Date().toLocaleTimeString(), measuring, pose: last.pose, tilt: last.tilt, avg, perMotor, samples: win.length });
+      renderCaptures(); logLine("ok", "captured #" + captures.length + ": axes " + avg.map(v => v == null ? "–" : v.toFixed(2)).join(" / ") + " Nm (" + win.length + " samples)");
+    }
+    function renderCaptures() {
+      const body = els.captures.querySelector("tbody"); body.innerHTML = "";
+      els.captures.style.display = captures.length ? "" : "none";
+      const f = (v, d = 1) => v == null ? "–" : v.toFixed(d);
+      for (const c of captures) { const tr = document.createElement("tr");
+        [c.n + (c.measuring ? "" : "*"), f(c.pose && c.pose[0]), f(c.pose && c.pose[1]), f(c.tilt), f(c.avg[0], 2), f(c.avg[1], 2), f(c.avg[2], 2)]
+          .forEach(v => { const td = document.createElement("td"); td.textContent = v; tr.appendChild(td); }); body.appendChild(tr); }
+      renderMeasure();
+    }
+    function capturesCsv() {
+      const ids = captures.length ? captures[0].perMotor.map(p => p[0]) : [];
+      const head = ["n", "time", "measure_mode", "x_rel_mm", "y_rel_mm", "tilt_deg", "M1_Seat_axis_Nm", "M2_Seat_axis_Nm", "M3_Seat_axis_Nm", ...ids.map(i => "sensor_" + i + "_Nm"), "samples"];
+      const rows = captures.map(c => [c.n, c.time, c.measuring ? 1 : 0, c.pose ? c.pose[0].toFixed(2) : "", c.pose ? c.pose[1].toFixed(2) : "",
+        c.tilt == null ? "" : c.tilt.toFixed(2), ...c.avg.map(v => v == null ? "" : v.toFixed(3)),
+        ...ids.map(i => { const p = c.perMotor.find(q => q[0] === i); return p && p[1] != null ? p[1].toFixed(3) : ""; }), c.samples]);
+      return [head, ...rows].map(r => r.join(",")).join("\n");
+    }
+    els.measureBtn.addEventListener("click", () => {
+      if (!measuring && !window.confirm("Enter measure mode? Every drive is switched OFF so the brakes hold the seat. If a pair moves more than 0.5° the firmware re-enables the drives. Keep a hand near the seat the first time.")) return;
+      measureBusy = true; renderMeasure(); setTimeout(() => { measureBusy = false; renderMeasure(); }, 2500);
+      send(T.SET_MEASURE, new Uint8Array([measuring ? 0 : 1, Number(els.measureMode.value)]));
+    });
+    els.captureBtn.addEventListener("click", capture);
+    els.clearCapBtn.addEventListener("click", () => { captures.length = 0; renderCaptures(); });
+    els.copyCsvBtn.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(capturesCsv()); logLine("ok", "copied " + captures.length + " capture(s) as CSV"); }
+      catch (e) { logLine("err", "copy failed: " + (e.message || e)); }
+    });
+
+    // ======================= Data tour =======================
+    // Moves through the extremes of the operable range (each target pulled in along the line from home until
+    // it passes the same checks as a manual target: reachable, pair limits, operable range, design travel),
+    // waits for arrival, dwells, and logs every telemetry frame: pose, pair angles, and per motor position,
+    // velocity, motor-side torque (0x6077) and output sensor torque (0x27BD). Export -> CSV for the analysis.
+    const TOUR_STOPS = [["home", 0, 0], ["full up", 0, 360], ["full fwd", 200, 0], ["full rear", -100, 0], ["full down", 0, -70], ["home", 0, 0]];
+    const tour = { running: false, rows: [], t0: 0, stop: -1, phase: "", target: null, arrivedAt: 0, phaseStart: 0, stops: [], prevPeriod: null, meta: null };
+    function tourTargetOk(x, y) {
+      const raw = solveIk(x + CAD_HOME[0], y + CAD_HOME[1]); if (!raw) return false;
+      const s = applyRef(raw, reference); return inDesignBox(s.m3) && withinLimits(pairsFromSolution(s));
+    }
+    function tourReachable(x, y) { // pull the nominal point in toward home until it is a valid target, 3 mm margin
+      if (tourTargetOk(x, y)) return [x, y];
+      let lo = 0, hi = 1; for (let k = 0; k < 30; k++) { const m = (lo + hi) / 2; tourTargetOk(x * m, y * m) ? lo = m : hi = m; }
+      const len = Math.hypot(x, y), f = Math.max(0, lo - 3 / Math.max(len, 1e-6));
+      return tourTargetOk(x * f, y * f) ? [x * f, y * f] : null;
+    }
+    function tourStatus(text, cls) { els.tourStatus.textContent = text; els.tourStatus.className = cls || "muted"; }
+    function renderTour() {
+      els.tourBtn.disabled = !transport || (!tour.running && (measuring || brakesEngaged));
+      els.tourBtn.textContent = tour.running ? "Abort tour (STOP)" : "Run tour";
+      els.tourBtn.className = tour.running ? "danger" : "primary";
+      els.tourExportBtn.disabled = tour.running || !tour.rows.length;
+    }
+    function tourGo(i) {
+      tour.stop = i;
+      if (i >= tour.stops.length) return tourEnd("done: " + tour.rows.length + " rows - Export CSV", "good");
+      const st = tour.stops[i];
+      refreshTarget(st.x, st.y);
+      if (!targetOk) return tourEnd("stopped: " + st.name + " is not a valid target", "bad");
+      tour.phase = "moving"; tour.target = st; tour.phaseStart = performance.now(); tour.arrivedAt = 0;
+      tourStatus("→ " + st.name + " (" + (i + 1) + "/" + tour.stops.length + ")", "good");
+      sendMove();
+    }
+    function tourEnd(text, cls, abort) {
+      if (abort && transport) send(T.STOP);
+      tour.running = false;
+      if (tour.prevPeriod !== null) { els.periodInput.value = tour.prevPeriod; if (transport && els.stream.checked) startStream(); tour.prevPeriod = null; }
+      tourStatus(text, cls); renderTour();
+      logLine(cls === "bad" ? "warn" : "ok", "tour " + text);
+    }
+    function tourStart() {
+      tour.stops = []; const skipped = [];
+      for (const [name, x, y] of TOUR_STOPS) { const p = tourReachable(x, y); p ? tour.stops.push({ name, x: p[0], y: p[1] }) : skipped.push(name); }
+      els.tourStops.textContent = "stops (x_rel, y_rel mm): " + tour.stops.map(s => s.name + " (" + s.x.toFixed(0) + ", " + s.y.toFixed(0) + ")").join(" → ") + (skipped.length ? " · skipped: " + skipped.join(", ") : "");
+      if (tour.stops.length < 2) return tourStatus("no reachable stops", "bad");
+      tour.rows = []; tour.t0 = performance.now(); tour.running = true;
+      tour.meta = { started: new Date().toISOString(), rpm: Number(els.rpmInput.value) || 0, dwell_s: Number(els.tourDwell.value) || 0,
+                    torque_limit_permille: torqueLimit, rated_torque_mNm: ratedTorqueMnm, firmware: els.devFw.textContent };
+      tour.prevPeriod = els.periodInput.value; els.periodInput.value = Number(els.tourPeriod.value) || 100;
+      if (els.stream.checked) startStream(); else { els.stream.checked = true; startStream(); }
+      renderTour(); tourGo(0);
+    }
+    function tourOnState(s) {
+      if (!tour.running) return;
+      if (s.flags & (FLAG.BRAKES | FLAG.MEASURING)) return tourEnd("aborted: brakes engaged / measure mode", "bad", true);
+      const now = performance.now(), st = tour.target, sol = currentSolution;
+      const pose = sol ? [sol.m3[0] - CAD_HOME[0], sol.m3[1] - CAD_HOME[1]] : [NaN, NaN];
+      const tilt = sol && currentPairs ? currentPairs[2] + (sol.m3Angle - reference.m3) : NaN;
+      const meta = motorsMeta.length ? motorsMeta : DEFAULT_PAIRS;
+      const row = { t: (now - tour.t0) / 1000, stop: st ? st.name : "", phase: tour.phase, tx: st ? st.x : NaN, ty: st ? st.y : NaN,
+                    x: pose[0], y: pose[1], tilt, pairs: s.pairs.slice(), motors: {}, axes: [] };
+      for (const m of s.motors) row.motors[m.id] = { pos: m.tracked, vel: m.velocity, mt: m.torque === null ? null : pmToNm(m.torque), sen: m.sensor ?? null, ok: m.ok, sw: m.statusword };
+      for (const p of meta) { const a = row.motors[p.primary], b = row.motors[p.secondary];
+        row.axes.push({ sen: a && b && a.sen !== null && b.sen !== null ? a.sen - b.sen : null, mt: a && b && a.mt !== null && b.mt !== null ? a.mt - b.mt : null }); }
+      tour.rows.push(row);
+      // arrival: within 1.5 mm of the stop and every motor slower than 0.5 deg/s, for 0.5 s
+      const still = s.motors.every(m => !m.ok || m.velocity === null || Math.abs(m.velocity) < 0.5);
+      const near = st && Math.hypot(pose[0] - st.x, pose[1] - st.y) < 1.5;
+      if (tour.phase === "moving") {
+        if (near && still) { if (!tour.arrivedAt) tour.arrivedAt = now; else if (now - tour.arrivedAt > 500) { tour.phase = "dwell"; tour.phaseStart = now; tourStatus("dwell at " + st.name, "good"); } }
+        else tour.arrivedAt = 0;
+        if (now - tour.phaseStart > 40000) return tourEnd("aborted: " + st.name + " not reached in 40 s", "bad", true);
+      } else if (tour.phase === "dwell" && now - tour.phaseStart >= (Number(els.tourDwell.value) || 0) * 1000) tourGo(tour.stop + 1);
+    }
+    function tourCsv() {
+      const meta = motorsMeta.length ? motorsMeta : DEFAULT_PAIRS, ids = [101, 102, 103, 104, 105, 106];
+      const head = ["t_s", "stop", "phase", "target_x_rel_mm", "target_y_rel_mm", "x_rel_mm", "y_rel_mm", "tilt_deg", ...meta.map(p => p.name + "_deg"),
+        ...meta.flatMap(p => [p.name + "_axis_sensor_Nm", p.name + "_axis_motor_Nm"]),
+        ...ids.flatMap(i => ["m" + i + "_pos_deg", "m" + i + "_vel_deg_s", "m" + i + "_motor_Nm", "m" + i + "_sensor_Nm", "m" + i + "_statusword"])];
+      const f = (v, d) => v === null || v === undefined || Number.isNaN(v) ? "" : (typeof v === "number" ? v.toFixed(d) : v);
+      const lines = Object.entries(tour.meta || {}).map(([k, v]) => "# " + k + ": " + v);
+      lines.push("# pairs: " + meta.map(p => p.name + " = " + p.primary + " primary / " + p.secondary + " secondary (axis = primary - secondary)").join("; "));
+      lines.push("# frame: x_rel / y_rel = seat axis M3 from the CAD home, mm; motor_Nm = 0x6077 (motor side, x rated torque); sensor_Nm = 0x27BD (output)");
+      lines.push(head.join(","));
+      for (const r of tour.rows) {
+        const cols = [f(r.t, 3), r.stop, r.phase, f(r.tx, 1), f(r.ty, 1), f(r.x, 2), f(r.y, 2), f(r.tilt, 2), ...r.pairs.map(v => f(v, 3)),
+          ...r.axes.flatMap(a => [f(a.sen, 3), f(a.mt, 3)])];
+        for (const i of ids) { const m = r.motors[i] || {}; cols.push(f(m.pos, 3), f(m.vel, 2), f(m.mt, 3), f(m.sen, 3), m.sw === undefined ? "" : "0x" + m.sw.toString(16).padStart(4, "0")); }
+        lines.push(cols.join(","));
+      }
+      return lines.join("\n");
+    }
+    els.tourBtn.addEventListener("click", () => tour.running ? tourEnd("aborted by the user", "bad", true) : tourStart());
+    els.tourExportBtn.addEventListener("click", () => {
+      const blob = new Blob([tourCsv()], { type: "text/csv" }), a = document.createElement("a");
+      const d = new Date(), pad = (n) => String(n).padStart(2, "0");
+      a.href = URL.createObjectURL(blob); a.download = "stem_tour_" + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + "_" + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + ".csv";
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      logLine("ok", "tour exported: " + tour.rows.length + " rows");
+    });
+    els.stopBtn.addEventListener("click", () => { if (tour.running) tourEnd("aborted: STOP", "bad"); });
+
+    // ======================= Pair balance (temporary) =======================
+    // Steps ONE motor's position target (firmware StemController::nudge) while every other motor
+    // holds and compares the output torque sensors before / after. A pair is mirrored, so
+    //   load  = primary - secondary   (what the pair carries)
+    //   fight = (primary + secondary) / 2   (what the two motors push against each other)
+    // The firmware refuses unsafe states and undoes any step that raises a red flag (the fight grew,
+    // the load shifted, another motor moved or changed torque) and latches it until "Clear red flag".
+    const bal = { busy: false, auto: false, pending: null, last: null, k: null, rows: [], t0: performance.now() };
+    function decodeNudge(p) {
+      const r = new Reader(p), n = { status: r.u8(), motor: r.u8(), step: r.f32(), total: r.f32(), motors: [] };
+      const count = r.u8();
+      for (let i = 0; i < count; i++) n.motors.push({ id: r.u8(), sBefore: r.f32(), sAfter: r.f32(), pBefore: r.f32(), pAfter: r.f32() });
+      n.message = r.rest(); return n;
+    }
+    function balPairs() { return motorsMeta.length ? motorsMeta : DEFAULT_PAIRS; }
+    function balAnalyse(n) { // per pair: load / fight / mismatch, before and after
+      const byId = {}; for (const m of n.motors) byId[m.id] = m;
+      return balPairs().map(p => { const a = byId[p.primary], b = byId[p.secondary]; if (!a || !b) return null;
+        return { name: p.name, primary: p.primary, secondary: p.secondary,
+          loadB: a.sBefore - b.sBefore, loadA: a.sAfter - b.sAfter, fightB: (a.sBefore + b.sBefore) / 2, fightA: (a.sAfter + b.sAfter) / 2,
+          pA: a.sAfter, sA: b.sAfter, misB: a.pBefore + b.pBefore, misA: a.pAfter + b.pAfter }; });
+    }
+    function balPairOf(id) { return balPairs().findIndex(p => p.primary === id || p.secondary === id); }
+    function balRequest(type, payload) {
+      if (bal.pending) return Promise.reject(new Error("a balance request is already in flight"));
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => { bal.pending = null; reject(new Error("no reply from the device in 8 s")); }, 8000);
+        bal.pending = (reply) => { clearTimeout(timer); bal.pending = null; resolve(reply); };
+        send(type, payload);
+      });
+    }
+    function balReply(reply) { if (bal.pending) bal.pending(reply); }
+    function balNudgePayload(id, step, flags) { const b = new Uint8Array(6), dv = new DataView(b.buffer); b[0] = id; dv.setFloat32(1, step, true); b[5] = flags; return b; }
+    function balSetStatus(text, cls) { els.balStatus.textContent = text; els.balStatus.className = cls || "muted"; }
+    function renderBal() {
+      const idle = !!transport && !tour.running && !measuring && !brakesEngaged;
+      for (const b of [els.balMeasure, els.balMinus, els.balPlus, els.balClear, els.balZero]) b.disabled = !idle || bal.busy;
+      els.balAuto.disabled = !idle || (bal.busy && !bal.auto);
+      els.balAuto.textContent = bal.auto ? "Stop auto" : "Auto to target";
+      els.balAuto.className = bal.auto ? "danger" : "primary";
+      els.balExport.disabled = !bal.rows.length;
+      if (!els.balMotor.options.length || els.balMotor.dataset.meta !== JSON.stringify(balPairs())) {
+        const keep = Number(els.balMotor.value) || 101; els.balMotor.innerHTML = "";
+        for (const p of balPairs()) for (const [id, role] of [[p.secondary, "secondary"], [p.primary, "primary"]]) {
+          const o = document.createElement("option"); o.value = id; o.textContent = id + " (" + p.name + " " + role + ")"; els.balMotor.appendChild(o); }
+        els.balMotor.value = keep; els.balMotor.dataset.meta = JSON.stringify(balPairs());
+      }
+    }
+    function renderBalTable(rows, motorId) {
+      const tb = els.balTable.querySelector("tbody"); tb.innerHTML = "";
+      const sel = balPairOf(motorId);
+      rows.forEach((r, i) => { if (!r) return; const tr = document.createElement("tr");
+        if (i === sel) tr.style.fontWeight = "600";
+        for (const v of [r.name, r.loadA.toFixed(2), r.fightB.toFixed(2) + " → " + r.fightA.toFixed(2), r.pA.toFixed(2) + " / " + r.sA.toFixed(2), r.misA.toFixed(3)]) {
+          const td = document.createElement("td"); td.textContent = v; td.style.padding = "2px 10px"; td.style.textAlign = "center"; tr.appendChild(td); }
+        tb.appendChild(tr); });
+    }
+    const BAL_STATUS = ["ok", "refused", "RED FLAG"];
+    async function balStep(step, flags) {
+      const id = Number(els.balMotor.value);
+      bal.busy = true; renderBal();
+      try {
+        const reply = await balRequest(T.NUDGE, balNudgePayload(id, step, flags || 0));
+        if (reply.error) { balSetStatus("error: " + reply.error, "bad"); return null; }
+        const n = reply.nudge, rows = balAnalyse(n), sel = rows[balPairOf(n.motor)];
+        renderBalTable(rows, n.motor);
+        bal.rows.push({ t: (performance.now() - bal.t0) / 1000, n, rows });
+        if (n.status === 0 && step !== 0 && sel) { const dk = (sel.fightA - sel.fightB) / step; if (Math.abs(dk) > 1) bal.k = dk; }
+        const where = sel ? sel.name + " fight " + sel.fightB.toFixed(2) + " → " + sel.fightA.toFixed(2) + " Nm · mismatch " + sel.misA.toFixed(3) + "°" : "";
+        const text = (step ? "motor " + n.motor + " step " + (step > 0 ? "+" : "") + step.toFixed(3) + "° (total " + n.total.toFixed(3) + "°): " : "measured: ") + BAL_STATUS[n.status] + " · " + where + (n.status ? " · " + n.message : "");
+        balSetStatus(text, n.status === 0 ? "good" : "bad");
+        logLine(n.status === 0 ? "ok" : n.status === 2 ? "err" : "warn", "balance " + text);
+        bal.last = n;
+        return n;
+      } catch (e) { balSetStatus("error: " + e.message, "bad"); logLine("err", "balance: " + e.message); return null; }
+      finally { bal.busy = false; renderBal(); }
+    }
+    function balStepSize() { return Math.min(0.1, Math.max(0.005, Math.abs(Number(els.balStep.value) || 0.05))); }
+    async function balAutoRun() {
+      bal.auto = true; renderBal();
+      const target = Math.max(0.1, Number(els.balTarget.value) || 0.5), maxStep = balStepSize();
+      try {
+        let n = await balStep(0); if (!n || n.status) return;
+        for (let i = 0; i < 40 && bal.auto; i++) {
+          const sel = balAnalyse(n)[balPairOf(n.motor)]; if (!sel) return;
+          if (Math.abs(sel.fightA) <= target) { balSetStatus("done: |fight| " + Math.abs(sel.fightA).toFixed(2) + " Nm ≤ " + target + " · mismatch " + sel.misA.toFixed(3) + "° · motor total " + n.total.toFixed(3) + "° - Set zero here when satisfied", "good"); logLine("ok", "balance auto done"); return; }
+          if (bal.k === null) { balSetStatus("auto needs one manual step first (Step + or Step −) to learn the direction", "bad"); return; }
+          let step = -sel.fightA / bal.k; // the step that would bring the fight to 0 on the last slope
+          step = Math.sign(step) * Math.min(maxStep, Math.abs(step) * 0.8); // 80 %: approach, do not overshoot
+          if (Math.abs(step) < 0.002) { balSetStatus("stopped: the next step would be under 0.002° (fight " + sel.fightA.toFixed(2) + " Nm)", "bad"); return; }
+          n = await balStep(Number(step.toFixed(4))); if (!n || n.status) return; // red flag / refusal / error: stop
+        }
+        if (bal.auto) balSetStatus("stopped after 40 steps without reaching the target", "bad");
+      } finally { bal.auto = false; renderBal(); }
+    }
+    els.balMeasure.addEventListener("click", () => balStep(0));
+    els.balPlus.addEventListener("click", () => balStep(balStepSize()));
+    els.balMinus.addEventListener("click", () => balStep(-balStepSize()));
+    els.balClear.addEventListener("click", () => balStep(0, 1));
+    els.balMotor.addEventListener("change", () => { bal.k = null; });
+    els.balAuto.addEventListener("click", () => { if (bal.auto) { bal.auto = false; balSetStatus("auto stopping after the current step…"); } else balAutoRun(); });
+    els.balZero.addEventListener("click", async () => {
+      const id = Number(els.balMotor.value), sel = bal.last ? balAnalyse(bal.last)[balPairOf(id)] : null;
+      if (!confirm("Re-zero motor " + id + " so it reads the mirror of its partner, and save it to the board (NVS)?\n\n"
+        + (sel ? "Last reading: fight " + sel.fightA.toFixed(2) + " Nm, encoder mismatch " + sel.misA.toFixed(3) + "°" : "No balance measurement yet.")
+        + "\n\nDo this only where the pair has stopped fighting.")) return;
+      bal.busy = true; renderBal();
+      try {
+        const reply = await balRequest(T.SET_MOTOR_ZERO, new Uint8Array([id]));
+        if (reply.error) { balSetStatus("set zero refused: " + reply.error, "bad"); return; }
+        logLine("ok", "motor " + id + " re-zeroed: its reading moved " + reply.zeroChange.toFixed(4) + "° (saved to NVS)");
+        balSetStatus("motor " + id + " re-zeroed (reading moved " + reply.zeroChange.toFixed(4) + "°) - measuring…", "good");
+        bal.k = null;
+      } catch (e) { balSetStatus("error: " + e.message, "bad"); return; }
+      finally { bal.busy = false; renderBal(); }
+      await balStep(0);
+    });
+    els.balExport.addEventListener("click", () => {
+      const meta = balPairs(), head = ["t_s", "motor", "step_deg", "motor_total_deg", "status", "message"];
+      for (const p of meta) head.push(p.name + "_load_before_Nm", p.name + "_load_after_Nm", p.name + "_fight_before_Nm", p.name + "_fight_after_Nm", p.name + "_mismatch_before_deg", p.name + "_mismatch_after_deg");
+      for (const id of [101, 102, 103, 104, 105, 106]) head.push("m" + id + "_sensor_before_Nm", "m" + id + "_sensor_after_Nm", "m" + id + "_pos_before_deg", "m" + id + "_pos_after_deg");
+      const lines = ["# pair balance steps; load = primary - secondary, fight = (primary + secondary) / 2 (output torque sensors, averaged)", head.join(",")];
+      for (const { t, n, rows } of bal.rows) {
+        const c = [t.toFixed(2), n.motor, n.step.toFixed(4), n.total.toFixed(4), BAL_STATUS[n.status], '"' + n.message.replace(/"/g, "'") + '"'];
+        for (const r of rows) c.push(...(r ? [r.loadB, r.loadA, r.fightB, r.fightA].map(v => v.toFixed(3)).concat([r.misB.toFixed(4), r.misA.toFixed(4)]) : ["", "", "", "", "", ""]));
+        for (const id of [101, 102, 103, 104, 105, 106]) { const m = n.motors.find(x => x.id === id); c.push(...(m ? [m.sBefore.toFixed(3), m.sAfter.toFixed(3), m.pBefore.toFixed(4), m.pAfter.toFixed(4)] : ["", "", "", ""])); }
+        lines.push(c.join(","));
+      }
+      const blob = new Blob([lines.join("\n")], { type: "text/csv" }), a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = "stem_balance_" + new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19) + ".csv";
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    });
+    els.stopBtn.addEventListener("click", () => { if (bal.auto) { bal.auto = false; balSetStatus("auto stopped (STOP)", "bad"); } });
+
+    function startStream() { send(T.SET_STREAMING, enc.streaming(true, Number(els.periodInput.value) || 200)); }
+    function stopStream() { send(T.SET_STREAMING, enc.streaming(false, Number(els.periodInput.value) || 200)); }
+    els.stream.addEventListener("change", () => { if (!transport) return; els.stream.checked ? startStream() : stopStream(); });
+    els.periodInput.addEventListener("change", () => { if (transport && els.stream.checked) startStream(); });
+
+    async function connect(kind) {
+      let t = null; // outside the try: a failure after open() must release it
+      try {
+        setStatus("busy", "connecting…");
+        t = kind === "usb" ? new UsbTransport() : new SerialTransport();
+        await t.open(els.anyDevice.checked);
+        transport = t; parser.reset(); lastTelemetry = 0;
+        setStatus("ok", "connected"); logLine("ok", "connected: " + t.describe());
+        t.readLoop((chunk) => { for (const f of parser.feed(chunk)) onFrame(f); })
+          .catch(e => {
+            logLine("err", "read loop: " + (e.message || e));
+            // release the failed transport (Web Serial keeps its writer lock and port
+            // otherwise, and a reconnect fails until reload); a newer session that
+            // replaced it meanwhile is left alone
+            t.close().catch(() => {});
+            if (transport === t) onLinkLost();
+          });
+        setConnected(true);
+        checkModulePresent().catch(() => {});
+        send(T.GET_INFO); send(T.GET_STATE);
+        if (els.stream.checked) startStream();
+      } catch (e) {
+        logLine("err", "connect failed: " + (e && e.message ? e.message : e));
+        // a serial port opened / USB interface claimed before the failure stays
+        // locked otherwise, and the next connection attempt fails
+        if (t) { try { await t.close(); } catch (_) {} }
+        if (transport === t) transport = null;
+        setStatus("err", "error"); setConnected(false);
+      }
+    }
+    async function disconnect() {
+      if (transport) { try { stopStream(); await new Promise(r => setTimeout(r, 60)); await transport.close(); } catch(_){} transport = null; }
+      onLinkLost();
+    }
+    function onLinkLost() {
+      transport = null; setConnected(false); setStatus("", "idle");
+      els.devName.textContent = "not connected"; els.telemAge.textContent = "";
+    }
+    function setConnected(on) {
+      els.connectUsbBtn.disabled = on || !navigator.usb;
+      els.connectSerialBtn.disabled = on || !navigator.serial;
+      els.disconnectBtn.disabled = !on;
+      for (const b of [els.homeBtn, els.stopBtn, els.zeroAllBtn, els.zeroAlignAllBtn, els.releaseBtn, els.tiltBtn]) b.disabled = !on;
+      if (!on) { deviceState = null; swivelInfo = null; }
+      if (!on) { els.resetFaultBtn.disabled = true; els.resetFaultBtn.className = ""; }
+      els.moveBtn.disabled = !on || !targetOk;
+      if (!on) { torqueLimit = null; torqueCeiling = null; ratedTorqueMnm = 0; els.torqueInput.value = ""; els.canState.textContent = "–"; els.canCounters.textContent = "–"; els.canState.className = ""; els.canCounters.className = ""; }
+      renderTorque();
+      renderPairs();
+      if (!on) { measuring = false; if (tour.running) tourEnd("aborted: disconnected", "bad"); }
+      if (!on) { bal.auto = false; if (bal.pending) bal.pending({ error: "disconnected" }); }
+      renderMeasure(); renderTour(); renderBal(); renderSwivel(); push3d();
+    }
+
+    els.connectUsbBtn.addEventListener("click", () => connect("usb"));
+    els.connectSerialBtn.addEventListener("click", () => connect("serial"));
+    els.disconnectBtn.addEventListener("click", disconnect);
+    els.moveBtn.addEventListener("click", () => { refreshTarget(Number(els.xInput.value) || 0, Number(els.yInput.value) || 0); if (targetOk) sendMove(); else logLine("warn", "not sent: " + els.targetStatus.textContent); });
+    els.homeBtn.addEventListener("click", () => { refreshTarget(0, 0); if (targetOk) sendMove(); else logLine("warn", "home not sent: " + els.targetStatus.textContent); });
+    els.stopBtn.addEventListener("click", () => send(T.STOP)); // stops the linkage and the swivel
+    // Esc = STOP from anywhere (except while typing in a field, where Esc just leaves it)
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Escape" || !transport) return;
+      if (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "SELECT")) { ev.target.blur(); }
+      logLine("tx", "STOP (Esc)"); send(T.STOP);
+    });
+    els.zeroAllBtn.addEventListener("click", () => send(T.ZERO, enc.zero(ALL_PAIRS, false)));
+    els.zeroAlignAllBtn.addEventListener("click", () => { if (window.confirm("Zero-align ALL pairs? Every motor will MOVE to its encoder zero, then all pairs are zeroed. Do this at the calibration pose.")) send(T.ZERO, enc.zero(ALL_PAIRS, true)); });
+    els.tiltBtn.addEventListener("click", () => send(T.SET_SEAT_TILT, enc.f32s(Number(els.tiltInput.value) || 0, 0)));
+    els.tiltInput.addEventListener("keydown", (ev) => { if (ev.key === "Enter") els.tiltBtn.click(); });
+    els.torqueBtn.addEventListener("click", () => {
+      const raw = Number(els.torqueInput.value);
+      if (!Number.isFinite(raw) || raw < 0) { logLine("warn", "torque limit must be a number" + (torqueNm() ? " in Nm" : " in ‰ of rated")); return; }
+      const v = torqueNm() ? nmToPm(raw) : Math.round(raw);
+      const describe = (pm) => torqueNm() ? pmToNm(pm).toFixed(2) + " Nm (" + pm + " ‰)" : pm + " ‰";
+      if (!(v >= 0 && v <= 65535)) { logLine("warn", "torque limit out of range"); return; }
+      if (torqueCeiling !== null && v > torqueCeiling) { logLine("warn", "torque limit " + describe(v) + " is above the device's ceiling (" + describe(torqueCeiling) + ", menuconfig); not sent"); return; }
+      logLine("tx", "set torque limit " + describe(v));
+      send(T.SET_TORQUE_LIMIT, enc.torqueLimit(v));
+    });
+    els.torqueInput.addEventListener("keydown", (ev) => { if (ev.key === "Enter") els.torqueBtn.click(); });
+    // Brake toggle: engaged (or any drive switched off) -> offer Release; enabled -> offer Engage
+    let brakesEngaged = false;
+    function renderBrakes(s) {
+      const driveOff = !!s && s.motors.some(m => m.ok && (m.statusword & 0x006F) !== 0x0027);
+      brakesEngaged = !!s && (!!(s.flags & FLAG.BRAKES) || !!(s.flags & FLAG.MEASURING) || driveOff);
+      els.releaseBtn.textContent = brakesEngaged ? "Release brakes" : "Engage brakes & stop";
+      els.releaseBtn.className = brakesEngaged ? "primary" : "danger";
+      if (brakesEngaged) for (const b of [els.moveBtn, els.homeBtn, els.tiltBtn]) b.disabled = true;
+      else if (transport && !measuring) { els.homeBtn.disabled = false; els.tiltBtn.disabled = false; els.moveBtn.disabled = !targetOk; }
+    }
+    els.releaseBtn.addEventListener("click", () => {
+      if (brakesEngaged) {
+        if (window.confirm("Release the brakes? The drives switch on and hold the seat where it is.")) send(T.RELEASE);
+      } else send(T.ENGAGE); // the safe direction: no confirmation
+    });
+    els.resetFaultBtn.addEventListener("click", () => { logLine("tx", "reset fault on every faulted motor, then re-enable"); send(T.RESET_FAULT); });
+    if (!navigator.usb) els.connectUsbBtn.disabled = true;
+    if (!navigator.serial) els.connectSerialBtn.disabled = true;
+    if (!navigator.usb && !navigator.serial) els.unsupported.style.display = "block";
+    if (navigator.usb && navigator.usb.addEventListener)
+      navigator.usb.addEventListener("disconnect", (e) => { if (transport instanceof UsbTransport && e.device === transport.device) { logLine("err", "device disconnected"); onLinkLost(); } });
+
+    // Offline: the drawing works as a visualizer with the documented geometry.
+    drawStatic(); renderPairs(); renderTorques(null); refreshTarget(0, 0); drawTrend(); renderMeasure(); renderTour(); renderBal();
+    { const h = solveIk(CAD_HOME[0], CAD_HOME[1]); currentPairs = pairsFromSolution(applyRef(h, reference)); } // show the CAD home until the device reports
+    refreshCurrent(); currentPairs = null;
+    renderSwivel(); push3d();
+    logLine("sys", "Ready. Connect a STEM device, or drag in the drawing / the swivel ring to explore offline (CAD home shown grey).");
+  </script>
+  <script type="module">__APP__</script>
+</body>
+</html>

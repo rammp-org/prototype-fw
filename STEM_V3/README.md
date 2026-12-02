@@ -101,8 +101,9 @@ predates those defaults. The top-level `CMakeLists.txt` relaxes one
 warning-as-error for `espp/esp32-p4-eth` under ESP-IDF 6.1 (its DPI callback
 struct gained an `on_vsync` field); drop that block once espp ships a fix.
 
-Host-side tests (no hardware; kinematics vs. `Geometry.md` and the wire
-protocol against the real `stream_frame` codec):
+Host-side tests (no hardware; kinematics vs. `Geometry.md`, the wire
+protocol against the real `stream_frame` codec, and the seat swivel against a
+simulated MyActuator in both protocols, `test/swivel_host_test.cpp`):
 
 ```console
 cd test && ./run_host_tests.sh          # after one idf.py build (uses managed_components)
@@ -111,6 +112,17 @@ cd test && ./run_host_tests.sh ~/esp-cpp/espp
 
 `visual_check_5bar.py` plots the IK for the documented poses (Python /
 matplotlib).
+
+## Seat swivel
+
+The MyActuator RMD X6-40 on CAN id 6 turns the seat through a 12-tooth pinion
+in the 100-tooth ring gear (8.33 actuator degrees per seat degree).
+`main/seat_swivel.*` drives it with absolute position commands only, inside
+limits (-90 … +90°, + = seat turns left), with follow / arrival / drift / jump
+guards, and STOP stops it with the linkage. Setup (protocol, direction, the
+zero every boot) is in `web/README.md`; CLI: `swivel`, `swivel_move`,
+`swivel_jog`, `swivel_stop`, `swivel_zero`, `swivel_dir`, `swivel_protocol`,
+`swivel_clear`. The old base swivel (id 5) is gone.
 
 ## USB / hardware notes
 

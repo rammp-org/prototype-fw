@@ -14,6 +14,7 @@
 
 #include "base_component.hpp"
 #include "dispatcher.hpp"
+#include "seat_swivel.hpp"
 #include "stem_controller.hpp"
 #include "stem_protocol.hpp"
 
@@ -35,6 +36,9 @@ public:
 
   struct Config {
     StemController &controller;
+    /// Optional (v5): the seat swivel. Null: the swivel blocks report "none" and
+    /// the SWIVEL_* commands are refused.
+    SeatSwivel *swivel{nullptr};
     AppInfo app{};
     espp::Logger::Verbosity log_level{espp::Logger::Verbosity::INFO};
   };
@@ -71,6 +75,7 @@ private:
                                        const PoseCommand &pose) const;
   static std::vector<uint8_t> error_for(stem_proto::Msg request, StemController::Result result,
                                         const std::string &context);
+  static std::vector<uint8_t> swivel_error(stem_proto::Msg request, SeatSwivel::Result result);
 
   Config config_;
   std::array<std::atomic<bool>, kTransportCount> streaming_{};
