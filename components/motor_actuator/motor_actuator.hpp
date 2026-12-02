@@ -8,6 +8,7 @@
 #include <mutex>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base_component.hpp"
 #include "can_bus.hpp"
@@ -27,7 +28,12 @@ public:
   /// \brief Attach the MotorActuator protocol adapter to a shared CAN interface.
   /// \details Construct all protocol adapters before starting \p bus so they can
   ///          register their independent receive queues.
-  explicit MotorCanBus(CanBus &bus);
+  /// \param motor_ids The motor ids on this bus. Empty (default): the legacy
+  ///          set, replies on 0x241..0x260 only (32 receiver slots). Given: both
+  ///          reply ids of each listed motor, 0x240 + id (protocol V3) AND
+  ///          0x140 + id (protocol V2 replies on the command id), in 2 slots per
+  ///          motor of the shared bus's 64.
+  explicit MotorCanBus(CanBus &bus, std::vector<uint8_t> motor_ids = {});
   ~MotorCanBus();
 
   MotorCanBus(const MotorCanBus &) = delete;
@@ -63,6 +69,7 @@ private:
   QueueHandle_t receive_queue_{nullptr};
   std::mutex transaction_mutex_;
   bool receivers_registered_{false};
+  std::vector<uint8_t> motor_ids_;
 };
 
 class MotorActuator : public espp::BaseComponent {

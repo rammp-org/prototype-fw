@@ -1,3 +1,7 @@
 [submodule "external/rammp-rtps"]
 	path = external/rammp-rtps
 	url = https://github.com/rammp-org/rammp-rtps.git
+[submodule "external/rammp-rtps-main"]
+	path = external/rammp-rtps-main
+	url = https://github.com/rammp-org/rammp-rtps.git
+	branch = main

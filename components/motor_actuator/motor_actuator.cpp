@@ -17,9 +17,10 @@ MotorCanBus::MotorCanBus(gpio_num_t rx_gpio, gpio_num_t tx_gpio)
     , owned_bus_(std::make_unique<CanBus>(rx_gpio, tx_gpio))
     , bus_(owned_bus_.get()) {}
 
-MotorCanBus::MotorCanBus(CanBus &bus)
+MotorCanBus::MotorCanBus(CanBus &bus, std::vector<uint8_t> motor_ids)
     : espp::BaseComponent("MotorCanBus", espp::Logger::Verbosity::INFO)
-    , bus_(&bus) {}
+    , bus_(&bus)
+    , motor_ids_(std::move(motor_ids)) {}
 
 MotorCanBus::~MotorCanBus() {
   if (receive_queue_ != nullptr) {
@@ -34,9 +35,19 @@ bool MotorCanBus::register_receivers() {
   if (receivers_registered_ || bus_ == nullptr || receive_queue_ == nullptr) {
     return receivers_registered_;
   }
-  for (uint32_t motor_id = 1; motor_id <= 32; ++motor_id) {
-    if (!bus_->register_receiver(0x240 + motor_id, receive_queue_)) {
-      return false;
+  if (motor_ids_.empty()) {
+    for (uint32_t motor_id = 1; motor_id <= 32; ++motor_id) {
+      if (!bus_->register_receiver(0x240 + motor_id, receive_queue_)) {
+        return false;
+      }
+    }
+  } else {
+    // V3 replies on 0x240 + id, V2 on 0x140 + id (the command id): listen on both
+    for (const uint8_t motor_id : motor_ids_) {
+      if (!bus_->register_receiver(0x240u + motor_id, receive_queue_) ||
+          !bus_->register_receiver(0x140u + motor_id, receive_queue_)) {
+        return false;
+      }
     }
   }
   if (!bus_->register_receiver(0x300, receive_queue_)) {
