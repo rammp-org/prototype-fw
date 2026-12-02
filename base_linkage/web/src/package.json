@@ -1,0 +1,13 @@
+{
+  "name": "base-linkage-console",
+  "private": true,
+  "type": "module",
+  "description": "Builds ../base_console.html (three.js + app + CAD meshes in one page)",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0",
+    "three": "0.170.0"
+  }
+}

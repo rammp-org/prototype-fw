@@ -50,11 +50,11 @@ int32_t signed_payload(uint8_t response_command, uint32_t raw) {
 } // namespace
 
 Ds402VelocityMotor::Ds402VelocityMotor(CanBus &bus, uint8_t node_id, const Config &config)
-    : espp::BaseComponent("Ds402VelocityMotor", config.log_level)
+    // the tag is fixed at construction: set_log_tag() needs CONFIG_ESPP_LOGGER_MUTABLE_TAG
+    : espp::BaseComponent("Ds402Motor-" + std::to_string(node_id), config.log_level)
     , bus_(bus)
     , node_id_(node_id)
     , config_(config) {
-  set_log_tag("Ds402Motor-" + std::to_string(node_id_));
   receive_queue_ = xQueueCreate(16, sizeof(CanFrame));
   if (receive_queue_ == nullptr || !bus_.register_receiver(0x580 + node_id_, receive_queue_) ||
       !bus_.register_receiver(0x700 + node_id_, receive_queue_)) {

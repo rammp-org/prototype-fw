@@ -1,0 +1,65 @@
+menu "Base Linkage Configuration"
+
+    choice BASE_DHCP_MODE
+        prompt "Ethernet DHCP mode (joystick HMI link)"
+        default BASE_DHCP_SERVER
+        help
+            The joystick HMI (pace-hmi-fw) is a DHCP client. On a direct cable between the HMI
+            and this board this board hands out the address: DHCP server, 192.168.4.1/24. On a
+            bench LAN with a router, use DHCP client.
+
+        config BASE_DHCP_SERVER
+            bool "DHCP server (192.168.4.1/24) - direct cable to the HMI"
+        config BASE_DHCP_CLIENT
+            bool "DHCP client - bench LAN with a router"
+    endchoice
+
+    config BASE_MAX_TORQUE_PERMILLE
+        int "Maximum torque limit the console / CLI may set (per-thousand of rated)"
+        range 0 3000
+        default 300
+        help
+            Ceiling for the torque limit written to every Eyou actuator's Max
+            torque object (0x6072, per-thousand of the motor's rated torque,
+            1.6 Nm on the PHU-25H-110). The web console and the CLI refuse a value
+            above this, so a browser cannot ask a linkage to push harder than the
+            person who flashed it allowed.
+
+    config BASE_BOOT_TORQUE_PERMILLE
+        int "Torque limit written at boot (per-thousand of rated)"
+        range 0 3000
+        default 187
+        help
+            Written to every motor before any drive is enabled. 187 = 0.30 Nm at
+            the motor (about 30 Nm at the output through the 100:1 harmonic), the
+            limit that worked on Jon's earlier tests. Capped to
+            BASE_MAX_TORQUE_PERMILLE.
+
+    comment "Corner direction DEFAULTS: normally saved on the board from the console direction test / CLI sign"
+
+    config BASE_SIGN_108
+        int "FL corner (node 108): 1 = +raw raises the wheel, -1 = lowers it, 0 = not confirmed"
+        range -1 1
+        default 0
+        help
+            0 refuses every corner move except the small direction-test jog.
+            Normally left at 0: the console's direction test (or CLI
+            `sign 108 1`) saves the direction on the board (NVS), and a saved
+            value overrides this default.
+
+    config BASE_SIGN_107
+        int "FR corner (node 107): 1 = +raw raises the wheel, -1 = lowers it, 0 = not confirmed"
+        range -1 1
+        default 0
+
+    config BASE_SIGN_114
+        int "RL corner (node 114): 1 = +raw raises the wheel, -1 = lowers it, 0 = not confirmed"
+        range -1 1
+        default 0
+
+    config BASE_SIGN_113
+        int "RR corner (node 113): 1 = +raw raises the wheel, -1 = lowers it, 0 = not confirmed"
+        range -1 1
+        default 0
+
+endmenu

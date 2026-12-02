@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lift Drive – Holonomic · Base Linkage Console</title>
+<style>
+:root{--bg:#e6e9ee;--panel:rgba(255,255,255,.86);--panel-border:rgba(40,48,62,.14);--ink:#1d222b;--ink-2:#4d5563;--ink-3:#7d8593;--accent:#d8792a;--accent-ink:#b35f16;--blue:#2f6fb5;--ok:#2f8f57;--bad:#c0392b;--warn:#b7791f;--shadow:0 6px 24px rgba(20,26,36,.10)}
+@media (prefers-color-scheme: dark){:root{--bg:#1a1d23;--panel:rgba(30,33,40,.88);--panel-border:rgba(220,226,236,.14);--ink:#e8ebf0;--ink-2:#aeb5c0;--ink-3:#7b8290;--accent:#e5893a;--accent-ink:#f0a15e;--blue:#6f9ad8;--ok:#5cc184;--bad:#ef6b5e;--warn:#e0a84a;--shadow:0 6px 24px rgba(0,0,0,.35)}}
+*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:hidden;overflow-y:auto}
+#page1{position:relative;height:100vh;min-height:620px}
+#stage canvas{display:block;width:100%;height:100%;touch-action:none}
+.mono{font-family:ui-monospace,"SFMono-Regular",Consolas,monospace;font-variant-numeric:tabular-nums}
+.panel{background:var(--panel);border:1px solid var(--panel-border);border-radius:6px;box-shadow:var(--shadow);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+#bar{position:absolute;top:10px;left:10px;right:10px;padding:7px 12px;display:flex;flex-direction:column;gap:3px}
+#bar h1{margin:0;font-size:14px;font-weight:600;white-space:nowrap}
+#bar .line{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+#bar .line.sub{gap:12px}
+#bar .sub{color:var(--ink-3);font-size:11px}
+.pill{font-size:11px;padding:2px 9px;border-radius:10px;background:rgba(127,127,127,.18);color:var(--ink-2);font-weight:600}
+.pill.ok{background:rgba(47,143,87,.16);color:var(--ok)}.pill.err{background:rgba(192,57,43,.16);color:var(--bad)}.pill.busy{background:rgba(183,121,31,.16);color:var(--warn)}
+#stopBtn{margin-left:auto;font-size:15px;font-weight:700;padding:6px 26px;background:var(--bad);color:#fff;border:none;border-radius:6px;letter-spacing:.04em}
+#stopBtn:disabled{opacity:.45}
+.col{position:absolute;top:var(--top,84px);bottom:10px;width:var(--colw,340px);overflow:auto;display:flex;flex-direction:column;gap:8px;justify-content:space-between}
+#colL{left:10px}#colR{right:10px}
+#stage{position:absolute;top:var(--top,84px);bottom:0;left:calc(var(--colw,340px) + 20px);right:calc(var(--colw,340px) + 20px)}
+.card{padding:7px 10px 7px;flex:0 0 auto}
+.card h3{margin:0 0 4px;font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:8px}
+.card .ids{color:var(--ink-3);font-weight:400;font-size:11px}
+.chip{font-size:10px;letter-spacing:.06em;padding:2px 7px;border-radius:10px;font-weight:600}
+.chip.first{margin-left:auto}
+.chip.ok{background:rgba(47,143,87,.14);color:var(--ok)}.chip.bad{background:rgba(192,57,43,.14);color:var(--bad)}.chip.warn{background:rgba(183,121,31,.16);color:var(--warn)}.chip.off{background:rgba(127,127,127,.16);color:var(--ink-3)}
+.row{display:grid;grid-template-columns:92px 1fr 52px;gap:8px;align-items:center;font-size:12px;padding:2px 0}
+.row label{color:var(--ink-2);white-space:nowrap}.row input{width:100%;accent-color:var(--accent);margin:0}
+.row .v{text-align:right;color:var(--accent-ink);font-weight:500}
+#cardML .row input,#cardMR .row input{accent-color:var(--blue)}
+.ik{border-top:1px dashed var(--panel-border);margin-top:2px;padding-top:2px}
+.live{font-size:11px;color:var(--ink-2);margin:2px 0 3px;padding:3px 6px;border-radius:4px;background:rgba(127,127,127,.08)}.live b{color:var(--ink)}
+.read{font-size:11px;color:var(--ink-2);margin-top:3px}.read b{color:var(--ink)}
+.acts{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;align-items:center}
+.acts .lbl,.more .lbl{font-size:11px;color:var(--ink-2)}
+button.home{border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+.more{margin-top:3px;border-top:1px solid var(--panel-border);padding-top:2px}.more summary{font-size:11px;color:var(--ink-3);cursor:pointer;user-select:none}.more summary span{margin-left:6px}
+.ik{opacity:.85}
+.row.allh{grid-template-columns:92px 1fr 230px}
+.acts .sep{flex:1}
+.note{font-size:11px;color:var(--ink-3);min-height:0}.note:empty{display:none}.note.bad{color:var(--bad)}.note.warn{color:var(--warn)}
+#views{position:absolute;left:calc(var(--colw,340px) + 20px);right:calc(var(--colw,340px) + 20px);bottom:10px;padding:6px 10px;display:flex;flex-direction:column;gap:4px}
+#views .btns{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+button{font:inherit;font-size:12px;padding:4px 10px;border-radius:4px;border:1px solid var(--panel-border);background:transparent;color:var(--ink);cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+button.danger{background:var(--bad);border-color:var(--bad);color:#fff}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+label.ck{font-size:12px;color:var(--ink-2);white-space:nowrap}
+#legend{font-size:10.5px;color:var(--ink-3);line-height:1.5}
+#legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+#log{height:64px;overflow:auto;font-size:11px;background:rgba(127,127,127,.08);border-radius:4px;padding:4px 6px}
+#log .t{color:var(--ink-3)}#log .ok{color:var(--ok)}#log .err{color:var(--bad)}#log .warn{color:var(--warn)}#log .tx{color:var(--blue)}#log .sys{color:var(--ink-2)}
+#page2{min-height:100vh;height:100vh;box-sizing:border-box;padding:10px;display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--panel-border)}
+.p2head{display:flex;align-items:center;gap:10px}.p2head h2{margin:0;font-size:15px;font-weight:600}
+#tqTable{border-collapse:collapse;font-size:11.5px;width:100%;background:var(--panel);border:1px solid var(--panel-border);border-radius:6px}
+#tqTable th{font:600 11px system-ui,sans-serif;color:var(--ink-3);text-align:right;padding:3px 8px;border-bottom:1px solid var(--panel-border)}#tqTable th:nth-child(-n+3){text-align:left}
+#tqTable td{text-align:right;padding:2px 8px}#tqTable td:nth-child(-n+3){text-align:left}#tqTable td.bad{color:var(--bad)}
+#tqGrid{flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:repeat(3,1fr);gap:8px}
+.tqCell{position:relative;background:var(--panel);border:1px solid var(--panel-border);border-radius:6px;padding:6px 8px;display:flex;flex-direction:column;min-height:0}
+.tqCell h3{margin:0;font-size:12px;font-weight:600;display:flex;gap:10px;align-items:center}.tqCell h3 .lg{font-weight:400;font-size:11px;color:var(--ink-2)}
+.tqCell .lg i{display:inline-block;width:16px;height:0;border-top:2px solid;vertical-align:3px;margin-right:4px}.tqCell .lg i.d{border-top-style:dashed}
+.tqCell canvas{flex:1;min-height:0;width:100%;display:block}
+.tqTip{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--panel-border);border-radius:4px;padding:3px 6px;font:11px ui-monospace,Consolas,monospace;color:var(--ink);white-space:nowrap;box-shadow:var(--shadow);display:none}
+:root{--s1:#257de0;--s2:#f47230}
+@media (prefers-color-scheme: dark){:root{--s1:#338ced;--s2:#e76624}}
+#page3{min-height:100vh;box-sizing:border-box;padding:10px;display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--panel-border)}
+#page4{min-height:100vh;box-sizing:border-box;padding:10px;display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--panel-border)}
+#dvBody{display:grid;grid-template-columns:minmax(260px,1fr) 340px minmax(260px,1fr);gap:10px;align-items:start}
+#dvPad{position:relative;width:300px;height:300px;border-radius:50%;background:var(--panel);border:2px solid var(--panel-border);touch-action:none;margin:auto;user-select:none}
+#dvPad.off{opacity:.45}
+#dvPad .ring{position:absolute;inset:25%;border-radius:50%;border:1px dashed var(--panel-border)}
+#dvPad .cross{position:absolute;left:50%;top:0;bottom:0;border-left:1px solid var(--panel-border)}#dvPad .cross.h{left:0;right:0;top:50%;bottom:auto;border-left:0;border-top:1px solid var(--panel-border)}
+#dvKnob{position:absolute;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;background:var(--accent);left:50%;top:50%;box-shadow:var(--shadow)}
+#dvTwist{width:300px;display:block;margin:8px auto 0}
+.dvRow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.dvBig{font-size:15px;padding:8px 14px}
+#dvState{font-size:13px}
+#dvWheels{width:100%;border-collapse:collapse}#dvWheels td,#dvWheels th{padding:3px 6px;text-align:right;border-bottom:1px solid var(--panel-border)}#dvWheels th:first-child,#dvWheels td:first-child{text-align:left}
+#whGrid{display:grid;grid-template-columns:1fr 1fr;grid-auto-flow:column;grid-template-rows:repeat(3,auto);gap:8px}
+.whCell{min-height:110px}.whRead{font-size:12px;margin:6px 0}.whBtn{min-width:110px;padding:10px 14px;font-size:14px;touch-action:none;user-select:none}
+#whScanOut{background:var(--panel);border:1px solid var(--panel-border);border-radius:6px;padding:8px;font-size:12px;min-height:60px;margin:0;white-space:pre-wrap}
+#loading{position:fixed;inset:0;display:grid;place-content:center;gap:8px;text-align:center;background:var(--bg);font-size:14px}
+#loading .bar{width:220px;height:4px;background:rgba(127,127,127,.25);border-radius:2px;overflow:hidden}#loading i{display:block;height:100%;width:0;background:var(--accent)}
+#loading[hidden]{display:none}
+input[type=number]{width:64px;font:inherit;font-size:12px;padding:2px 4px}
+</style></head><body>
+<div id="page1">
+<div id="stage"></div>
+<section id="bar" class="panel">
+  <div class="line"><h1>Lift Drive – Holonomic · Base Linkages</h1><span id="status" class="pill">offline</span>
+    <button id="connectUsbBtn">Connect (WebUSB)</button><button id="connectSerialBtn">Connect (Web Serial)</button><button id="disconnectBtn" disabled>Disconnect</button>
+    <button id="brakesBtn" class="primary" disabled title="Toggle: engage the brakes (stop, every drive off, the brakes hold every linkage) / release them (every drive on, holding where it is)">Release brakes</button>
+    <button id="resetFaultBtn" disabled>Reset fault</button>
+    <span class="sub" style="margin-left:8px"><label for="torqueIn">torque Nm</label></span><input type="number" id="torqueIn" min="0" max="0.48" step="0.05" value="0.30" disabled class="mono">
+    <button id="torqueBtn" disabled title="Write this torque limit to all 8 motors at once (refused above the firmware's ceiling)">Apply</button>
+    <span class="sub" style="margin-left:8px"><label for="speedIn">speed °/s</label></span><input type="number" id="speedIn" min="0.5" max="30" step="0.5" value="10" class="mono" style="width:56px">
+    <button id="speedBtn" disabled title="Move speed at the output for every following Go / jog (the firmware caps it)">Set</button><span id="speedNote" class="mono sub"></span>
+    <button id="stopBtn" disabled title="Halt every enabled drive and hold (Esc or Space). Engage brakes & stop also switches every drive off.">STOP</button></div>
+  <div class="line sub"><span class="mono" id="devInfo">Not connected: the sliders preview the model only. The solid model follows the robot once connected; the orange ghost is your target.</span><span id="torqueInfo">torque limit: –</span><span id="torqueNm" class="mono"></span><span id="canInfo" class="mono"></span><span id="telemAge"></span></div>
+</section>
+<div id="colL" class="col"></div><div id="colR" class="col"></div>
+<section id="views" class="panel">
+  <div class="btns"><button data-view="plan" aria-pressed="true" title="From above and behind, front at the top: laid out like the panels">Plan</button><button data-view="iso">Iso</button><button data-view="side">Side</button><button data-view="front">Front</button><button data-view="top">Top</button>
+    <span style="flex:1"></span><button id="targetToLive" disabled title="Set every target to the robot's current pose">Targets = live</button><button id="homeAll" title="Set every target to the console home (wheel bottoms 5 in below the chassis plate). Nothing moves until Go.">All home</button><button id="holoAll" title="Holonomic (Jon's CAD): corners at the CAD pose on the ground, both middles lifted 25 mm. Nothing moves until Go.">Holonomic</button><button id="fwdAll" title="Forward mode (Jon's CAD): front corners up 63 mm (s +49.6), both middle axles 100 mm forward on the ground, rear corners on the ground. Nothing moves until Go.">Forward mode</button><button id="reset">Targets = CAD</button><button id="goAll" class="primary" disabled title="Drive every linkage to its target (ghost) in steps of 20° or less">Go all</button></div>
+  <div class="row allh"><label for="sAll" title="All six wheels to one ground plane, depth below the chassis plate. Range = what every wheel can reach inside the limits.">All 6 heights</label><input type="range" id="sAll" min="0" max="400" step="1" value="127"><span class="v mono" id="sAllv" style="text-align:left"></span></div>
+  <div class="btns"><label class="ck" for="planeSpeed" title="Go all to a level target, from a level pose, moves all six wheels on one plane at this speed (capped so no motor beats the °/s speed setting)">plane mm/s</label><input type="number" id="planeSpeed" min="1" max="200" step="1" value="20" class="mono" style="width:56px"><span class="sub">Go all with every wheel level moves them as one plane; single and paired Go are unchanged</span></div>
+  <div class="btns">
+    <label class="ck" title="Moving one front corner's target moves the other"><input type="checkbox" id="grpFront"> front pair</label>
+    <label class="ck"><input type="checkbox" id="grpRear"> rear pair</label>
+    <label class="ck" title="All four corners move together"><input type="checkbox" id="grpCorners"> 4 corners</label>
+    <label class="ck" title="Left and right 5-bars move together"><input type="checkbox" id="grpMid"> middle pair</label>
+    <label class="ck"><input type="checkbox" id="limits" checked> limits</label>
+    <label class="ck"><input type="checkbox" id="collide" checked> interference</label>
+    <label class="ck"><input type="checkbox" id="grid" checked> grid</label>
+  </div>
+  <details><summary class="sub" style="font-size:11px;color:var(--ink-3);cursor:pointer">Legend & limits</summary><div id="legend"><i style="background:#d8792a"></i>corner wheel path · <i style="background:#2f9e5b"></i>5-bar axle clear · <i style="background:#d63a2f"></i>blocked · <b>solid</b> = robot (measured) · <i style="background:#8a9099;opacity:.5"></i>see-through grey = no reading, last known pose · <i style="background:rgba(242,154,74,.35)"></i><i style="background:rgba(93,147,214,.35)"></i>see-through ghost = target (corners orange, middles blue, red if refused). Corner −151.7° … +33° (bottom: drive link meets the swing arm plate at −154.7°, 3° guard; top provisional), 5-bar cranks ±90° from horizontal, drive link ≥ 3.5 mm (estimated) from the 5-bar, checked over the corner's ±3° calibration grace.</div></details>
+  <div class="btns"><button id="recBtn" title="Record every telemetry frame (positions, torque, output torque, speed, targets, CAN, log events) to a CSV">● Record</button><button id="recSave" disabled>Save CSV</button><button id="recCopy" disabled>Copy CSV</button><span id="recInfo" class="mono sub"></span><span style="flex:1"></span><button id="toTorque" title="Scroll down: live torque of every motor">▾ Torque</button><button id="toWheels" title="Scroll down: hub-wheel drives (bench spin)">▾ Wheels</button><button id="toDrive" title="Scroll down: drive the base (console pad, joystick status)">▾ Drive</button></div>
+  <div id="log" class="mono"></div>
+</section>
+</div>
+<section id="page2" aria-label="Torque">
+  <div class="p2head"><h2>Torque</h2><span class="sub" id="tqNote">last 30 s · solid = output torque sensor (0x27BD, at the flange) · dashed = from motor current × 100 (includes the gearbox friction) · N·m at the output</span><span style="flex:1"></span><button id="tqPause">Pause</button><button id="toTop">▴ Controls</button></div>
+  <table id="tqTable" class="mono"><thead><tr><th>motor</th><th>linkage</th><th>drive</th><th>position</th><th>torque ‰</th><th>from current N·m</th><th>output sensor N·m</th><th>speed °/s</th></tr></thead><tbody id="tqBody"></tbody></table>
+  <div id="tqGrid"></div>
+</section>
+<section id="page3" aria-label="Wheels">
+  <div class="p2head"><h2>Wheels</h2><span class="sub">bench spin, one wheel at a time: hold to run, it stops when you let go. Forward = the top of the tire moves toward the front. Confirm or flip each wheel once (saved on the board).</span><span style="flex:1"></span>
+    <label class="sub" for="wheelRpm">rpm</label><input type="number" id="wheelRpm" min="1" max="60" step="1" value="10" class="mono" style="width:56px">
+    <button id="whZero" title="Zero the drive-count readout on every card (display only): turn a wheel one full turn by hand, the card shows how many turns the drive counted">Zero counts</button><button id="whScan" disabled title="Read-only: ask every CAN node 1..127 for its device type (skips the linkage motors)">Scan bus</button><button id="whOff" disabled>Wheels off</button><button id="toTop2">▴ Controls</button></div>
+  <div class="note warn" id="whNote"></div>
+  <div id="whGrid"></div>
+  <pre id="whScanOut" class="mono"></pre>
+</section>
+<section id="page4" aria-label="Drive">
+  <div class="p2head"><h2>Drive</h2><span class="sub">slow-speed drive test from the console, the same command path as the joystick (stick x = right, y = forward, twist = turn in place). It runs only while you hold the pad or keys; releasing sends zero.</span><span style="flex:1"></span><button id="toTop3">▴ Controls</button></div>
+  <div class="note warn" id="dvNote"></div>
+  <div id="dvBody">
+    <div class="tqCell">
+      <h3>Mode</h3>
+      <div class="dvRow"><button id="dvHolo" class="dvBig" disabled>Holonomic</button><button id="dvFwd" class="dvBig" disabled>Forward drive</button><button id="dvOff" class="dvBig" disabled>Drive off</button></div>
+      <div class="mono" id="dvState" style="margin:6px 0">–</div>
+      <div class="mono sub" id="dvHoloWhy">Holonomic: –</div>
+      <div class="mono sub" id="dvFwdWhy">Forward drive: –</div>
+      <div class="dvRow" style="margin-top:6px"><button id="dvPoseHolo" title="Set every target to the Holonomic pose and Go (linkages move; drive must be off)">Go to Holonomic pose</button><button id="dvPoseFwd" title="Set every target to the Forward-mode pose and Go (linkages move; drive must be off)">Go to Forward pose</button></div>
+      <div class="dvRow" style="margin-top:10px"><label class="sub" for="dvScale">speed</label><select id="dvScale"><option value="0.25">25 %</option><option value="0.5" selected>50 %</option><option value="1">100 %</option></select><span class="sub mono" id="dvCaps">of the caps</span></div>
+      <div class="mono sub" id="dvJoy" style="margin-top:6px">joystick: –</div>
+    </div>
+    <div>
+      <div id="dvPad" class="off"><div class="ring"></div><div class="cross"></div><div class="cross h"></div><div id="dvKnob"></div></div>
+      <input type="range" id="dvTwist" min="-1" max="1" step="0.01" value="0" disabled title="Twist: turn in place (springs back to 0)">
+      <div class="sub" style="text-align:center">pad: drag · keys: arrows / WASD, Q / E twist · Esc / Space = STOP</div>
+    </div>
+    <div class="tqCell">
+      <h3>Command and wheels</h3>
+      <div class="mono" id="dvCmd">–</div>
+      <table id="dvWheels" class="mono"><thead><tr><th>wheel</th><th>target rpm</th><th>actual rpm</th><th>state</th></tr></thead><tbody id="dvWheelBody"></tbody></table>
+    </div>
+  </div>
+</section>
+<div id="loading" role="status">Loading model <span id="loadPct" class="mono">0%</span><div class="bar"><i id="loadBar"></i></div></div>
+<script id="sceneData" type="application/json">__SCENE__</script>
+<script id="meshData" type="text/plain">__MESH__</script>
+<script type="module">__APP__</script>
+</body></html>
