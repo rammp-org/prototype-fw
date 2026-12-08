@@ -811,6 +811,38 @@ bool EyouMotor::wait_for_mode_unlocked(int8_t mode, uint32_t timeout_ms) {
   return false;
 }
 
+bool EyouMotor::enter_velocity_mode(float ramp_degrees_per_second_squared, uint32_t timeout_ms) {
+  std::lock_guard<std::mutex> lock(transaction_mutex_);
+  uint32_t ramp = 0;
+  uint32_t raw_statusword = 0;
+  if (!degrees_to_profile_units(ramp_degrees_per_second_squared, ramp) ||
+      !request_sdo_u32(kStatuswordIndex, 0x4B, raw_statusword, timeout_ms)) {
+    return false;
+  }
+  if ((static_cast<uint16_t>(raw_statusword) & 0x006F) != 0x0027) {
+    logger_.error("velocity mode refused: the drive is not operation enabled (statusword 0x{:04X})",
+                  static_cast<uint16_t>(raw_statusword));
+    return false;
+  }
+  return send_sdo_u32(kTargetVelocityIndex, 0) && send_sdo_u32(kProfileAccelerationIndex, ramp) &&
+         send_sdo_u32(kProfileDecelerationIndex, ramp) && send_sdo_u8(kModesOfOperationIndex, 3) &&
+         wait_for_mode_unlocked(3, timeout_ms) &&
+         send_sdo_u16(kControlwordIndex, kControlwordEnableOperation); // halt bit clear
+}
+
+bool EyouMotor::set_target_velocity(float degrees_per_second) {
+  std::lock_guard<std::mutex> lock(transaction_mutex_);
+  uint32_t magnitude = 0;
+  if (!std::isfinite(degrees_per_second) ||
+      !degrees_to_profile_units(std::fabs(degrees_per_second), magnitude) ||
+      magnitude > static_cast<uint32_t>(std::numeric_limits<int32_t>::max())) {
+    return false;
+  }
+  const int32_t velocity =
+      degrees_per_second < 0.0f ? -static_cast<int32_t>(magnitude) : static_cast<int32_t>(magnitude);
+  return send_sdo_u32(kTargetVelocityIndex, static_cast<uint32_t>(velocity));
+}
+
 bool EyouMotor::hold_position(uint32_t timeout_ms) {
   std::lock_guard<std::mutex> lock(transaction_mutex_);
   // stop commanding speed, then profile position with the set-point where the

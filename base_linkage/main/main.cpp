@@ -7,11 +7,24 @@
 //   module 0 -> OTA        (standard espp ota_stream protocol -> ota_console)
 //   module 4 -> core dump  (espp::CoreDumpService               -> coredump_console)
 //   module 8 -> base       (this project's protocol             -> web/base_console.html)
+//   module 7 -> seat       (STEM_V3's protocol, CONFIG_BASE_WITH_SEAT -> STEM_V3/web/stem_console.html)
 //
 // plus dispatcher discovery (module 0xFF). The interactive CLI stays on the UART0
-// console (COM port of the board's USB-UART bridge).
+// console (COM port of the board's USB-UART bridge); the seat's commands are its
+// `seat` sub-menu. web/chair_console.html shows both consoles over one link.
+//
+// The chair build (CONFIG_BASE_WITH_SEAT, default on, 2026-12-03): the STEM seat
+// (six Eyou motors in three pairs - 91-94 for M1/M2 since 2026-12-07, 105/106 for M3 -
+// the MyActuator swivel, joystick jog,
+// heartbeat) runs on this board's CAN bus too, from STEM_V3/main (stem_seat.hpp:
+// one copy of the seat code, also built by STEM_V3). One STOP stops everything:
+// a base STOP (console, CLI, the HMI's DISABLE ending joystick driving) stops the
+// seat and its swivel, and a seat STOP (console, CLI, a seat guard, seat brakes)
+// stops the base linkages, the wheels and driving.
 
 #include "esp_app_desc.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -38,6 +51,8 @@
 #include "drive_controller.hpp"
 #include "ethernet.hpp"
 #include "joystick_link.hpp"
+#include "pose_runner.hpp"
+#include "seat_hooks.hpp" // the joystick's seat moves (ProtoBOB)
 #include "cli.hpp"
 #include "coredump.hpp"
 #include "coredump_service.hpp"
@@ -51,6 +66,10 @@
 #include "task.hpp"
 #include "usb_device.hpp"
 
+#include "stem_module.hpp" // the seat (STEM_V3/main)
+#include "stem_protocol.hpp"
+#include "stem_seat.hpp"
+
 using namespace std::chrono_literals;
 
 namespace {
@@ -61,6 +80,15 @@ constexpr gpio_num_t kCanRxGpio = GPIO_NUM_16;
 constexpr gpio_num_t kCanTxGpio = GPIO_NUM_17;
 constexpr uint32_t kCanBitrate = 1'000'000;
 
+#if CONFIG_BASE_WITH_SEAT
+constexpr bool kWithSeat = true;
+constexpr uint16_t kSeatMaxTorquePermille = CONFIG_SEAT_MAX_TORQUE_PERMILLE;
+constexpr uint16_t kSeatBootTorquePermille = CONFIG_SEAT_BOOT_TORQUE_PERMILLE;
+#else
+constexpr bool kWithSeat = false;
+constexpr uint16_t kSeatMaxTorquePermille = 0;
+constexpr uint16_t kSeatBootTorquePermille = 0;
+#endif
 constexpr uint16_t kMaxTorquePermille = CONFIG_BASE_MAX_TORQUE_PERMILLE;
 constexpr uint16_t kBootTorquePermille =
     std::min<uint16_t>(CONFIG_BASE_BOOT_TORQUE_PERMILLE, kMaxTorquePermille);
@@ -105,7 +133,8 @@ base::DriveStatus drive_status(const base::DriveController &drive) {
   return d;
 }
 
-std::unique_ptr<cli::Menu> make_cli_menu(base::BaseController &c, base::WheelDrive &wd, base::DriveController &dc) {
+std::unique_ptr<cli::Menu> make_cli_menu(base::BaseController &c, base::WheelDrive &wd, base::DriveController &dc,
+                                         std::function<void()> stop_seat) {
   auto menu = std::make_unique<cli::Menu>("base");
   menu->Insert(
       "scan",
@@ -251,8 +280,14 @@ std::unique_ptr<cli::Menu> make_cli_menu(base::BaseController &c, base::WheelDri
       },
       "Corner is physically at slider s now (normally 30.53, the CAD pose): ref <node> <s>");
   menu->Insert(
-      "stop", [&c](std::ostream &out) { out << (c.stop() ? "halted, holding\n" : "see errors\n"); },
-      "Halt every enabled drive and hold: stop");
+      "stop",
+      [&c, stop_seat](std::ostream &out) {
+        const bool ok = c.stop();
+        if (stop_seat)
+          stop_seat(); // the chair build: one STOP stops the seat too
+        out << (ok ? "halted, holding\n" : "see errors\n");
+      },
+      "Halt every enabled drive and hold (and the seat, in the chair build): stop");
   menu->Insert(
       "off",
       [&c](std::ostream &out, int node) {
@@ -359,7 +394,34 @@ extern "C" void app_main(void) {
       Ds402VelocityMotor(can_bus, base::kWheels[2].node, wheel_cfg(2)), Ds402VelocityMotor(can_bus, base::kWheels[3].node, wheel_cfg(3)),
       Ds402VelocityMotor(can_bus, base::kWheels[4].node, wheel_cfg(4)), Ds402VelocityMotor(can_bus, base::kWheels[5].node, wheel_cfg(5)),
   }};
-  const bool can_ok = can_bus.start(kCanBitrate);
+  // The seat (chair build): its six motors register their receivers here, then its
+  // start_bus() registers the swivel's and starts the shared bus (receiver slots:
+  // base 16 + wheels 12 + seat 12 + swivel 4 = 44 of 64).
+  // One STOP stops everything: a seat STOP calls stop_base_for_seat (set below, once
+  // the drive and wheels exist); a base STOP calls stop_seat, which marks itself so
+  // the seat's STOP does not come back to the base.
+  std::atomic<bool> seat_stop_from_base{false};
+  std::function<void()> stop_base_for_seat;
+  std::optional<stem::StemSeat> seat;
+  if (kWithSeat)
+    seat.emplace(stem::StemSeat::Config{
+        .can_bus = can_bus,
+        .max_torque_permille = kSeatMaxTorquePermille,
+        .boot_torque_permille = kSeatBootTorquePermille,
+        .on_stop = [&] {
+          if (!seat_stop_from_base.load() && stop_base_for_seat)
+            stop_base_for_seat();
+        },
+        .log_level = espp::Logger::Verbosity::INFO,
+    });
+  const auto stop_seat = [&] {
+    if (!seat)
+      return;
+    seat_stop_from_base = true;
+    seat->stop();
+    seat_stop_from_base = false;
+  };
+  const bool can_ok = seat ? seat->start_bus(kCanBitrate) : can_bus.start(kCanBitrate);
   if (!can_ok)
     logger.error("CAN bus failed to start; motor commands will fail until reboot");
 
@@ -413,9 +475,12 @@ extern "C" void app_main(void) {
       },
       .boot_torque_permille = kBootTorquePermille,
       .max_torque_permille = kMaxTorquePermille,
-      .profile = {.velocity_degrees_per_second = 10.0f,
-                  .acceleration_degrees_per_second_squared = 20.0f,
-                  .deceleration_degrees_per_second_squared = 20.0f},
+      // 2x the first-test profile (Jon, 2026-12-04: was 10 deg/s, 20 deg/s^2). STOP still
+      // decelerates at 60 deg/s^2: ~3-4 deg of travel to halt from 20 deg/s (was ~1 deg).
+      // scripts/virtual_chair/base_sim (pace-hmi-fw) uses the same numbers: change both.
+      .profile = {.velocity_degrees_per_second = 20.0f,
+                  .acceleration_degrees_per_second_squared = 40.0f,
+                  .deceleration_degrees_per_second_squared = 40.0f},
       // ceiling for the console / CLI speed: the PHU-25H-110 rated output speed (20 rpm = 120 deg/s,
       // life-limited; peak 36 rpm). Kept in code, not menuconfig, so a stale sdkconfig can't hide it.
       .max_speed_deg_s = 120.0f,
@@ -427,12 +492,14 @@ extern "C" void app_main(void) {
     const auto t0 = std::chrono::steady_clock::now();
     bool ok = true;
     for (int k = 0; k < 10; ++k)
-      ok = !base::check_side({49.58, f[0], f[1], 0.0, (k & 1) != 0}) && ok;
+      ok = !base::check_side({44.0, f[0], f[1], 0.0, (k & 1) != 0}) && ok; // +44: the FWD front corners (Rev M; +49.58 failed the travel check at once)
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 10.0;
     logger.info("clearance check (3D CAD, Rev I): {:.2f} ms per side; Forward-mode pose {}", ms, ok ? "allowed" : "REFUSED");
   }
   if (!controller.initialize())
     logger.error("Controller initialization incomplete (see above); moves may be refused");
+  if (seat) // drives prepared but OFF (brakes engaged), boot torque, saved zeros, swivel probed
+    seat->boot();
 
   espp::Task watchdog_task({.callback = [&](std::mutex &m, std::condition_variable &cv) -> bool {
                               controller.watchdog_tick();
@@ -479,6 +546,52 @@ extern "C" void app_main(void) {
       .allowed = [&controller] { return !controller.brakes_latched(); },
       .max_wheel_rpm = 40.0,
   });
+  // preset poses from the joystick HMI: planned and run on the board, hold-to-run
+  base::PoseRunner pose_runner({
+      .pose = [&controller] {
+        const auto p = controller.drive_pose();
+        return base::PoseRunner::LivePose{{p.sides[0], p.sides[1]}, p.moving};
+      },
+      .blocked = [&]() -> std::string {
+        if (!can_ok) return "CAN bus not up";
+        if (controller.brakes_latched()) return "brakes engaged: Release brakes in the console";
+        if (drive.mode() != base::drive::Mode::Off) return "drive mode is on: stop driving first";
+        return "";
+      },
+      .move_group = [&controller](const base::PoseRunner::Group &g) {
+        std::string why;
+        const auto r = controller.move_group({.corner_s = g.corner_s, .corner_scale = g.corner_scale, .mid = g.mid,
+                                              .mid_scale = g.mid_scale}, why);
+        return r == base::BaseController::Result::Ok ? std::string()
+               : why.empty() ? std::string(base::BaseController::to_string(r)) : why;
+      },
+      .move_level = [&controller](float bottom_y, float speed_mm_s) {
+        std::string why;
+        // the middle axles keep their fore/aft position in move_level: hx is ignored
+        const auto r = controller.move_level(bottom_y, speed_mm_s, 0.0f, 0.0f, why);
+        return r == base::BaseController::Result::Ok ? std::string()
+               : why.empty() ? std::string(base::BaseController::to_string(r)) : why;
+      },
+      .stop = [&controller, &logger](const char *why) {
+        logger.warn("{}: STOP", why);
+        controller.stop();
+      },
+      .speed_deg_s = [&controller] { return controller.speed(); },
+      .log = [&logger](const std::string &s) { logger.info("{}", s); },
+      .level_speed_mm_s = 40.0f, // heights: 2x the console's 20 mm/s (2026-12-04)
+  });
+  base::poses::plan_yield() = [] { vTaskDelay(1); }; // a long plan lets the idle tasks run
+  espp::Task pose_task({.callback = [&](std::mutex &m, std::condition_variable &cv) -> bool {
+                          if (!pose_runner.precomputed())
+                            pose_runner.precompute(); // the stored routes, once (~1 min after boot)
+                          pose_runner.tick(); // may plan for a while: its own task, below the watchdog
+                          std::unique_lock<std::mutex> lock(m);
+                          cv.wait_for(lock, std::chrono::milliseconds(50));
+                          return false;
+                        },
+                        .task_config = {.name = "base_pose", .stack_size_bytes = 16384, .priority = 2}});
+  if (can_ok)
+    pose_task.start();
   espp::Task wheel_task({.callback = [&](std::mutex &m, std::condition_variable &cv) -> bool {
                            drive.tick();
                            wheels.tick();
@@ -489,6 +602,14 @@ extern "C" void app_main(void) {
                          .task_config = {.name = "base_wheels", .stack_size_bytes = 6144, .priority = 7}});
   if (can_ok)
     wheel_task.start();
+  stop_base_for_seat = [&] {
+    logger.warn("seat STOP: stopping the base too (driving, wheels, linkages)");
+    drive.stop("seat STOP");
+    wheels.stop_all();
+    controller.stop();
+  };
+  if (seat)
+    seat->start_tasks(); // the seat drives' heartbeat + the seat motion task
 
   // --------------------------------------------------------------------------
   // Joystick HMI over Ethernet (Rev J): DHCP server on a direct cable, RTPS link once the
@@ -525,7 +646,33 @@ extern "C" void app_main(void) {
   const bool eth_ok = ethernet.initialize();
   if (!eth_ok)
     logger.error("Ethernet did not start: no joystick link (the console still works)");
-  base::JoystickLink joystick({.drive = drive});
+  // ProtoBOB (base_message.hpp Rev C): the joystick moves the seat, and releases / engages the
+  // brakes as the console's Release brakes / Engage brakes do -- the base's and the seat's together
+  std::optional<base::SeatRunner> seat_runner;
+  if (seat)
+    seat_runner.emplace(base::stem_seat_hooks(*seat, [&] { stop_seat(); }));
+  base::JoystickLink joystick({.drive = drive,
+                               .pose = &pose_runner,
+                               .on_disable = [&] { stop_seat(); },
+                               .seat = seat_runner ? &*seat_runner : nullptr,
+                               .release_brakes = [&](std::string &why) {
+                                 if (!controller.release_brakes()) {
+                                   why = "a base drive did not switch on (see the log)";
+                                   return false;
+                                 }
+                                 if (seat && !seat->controller().release_brakes()) {
+                                   controller.engage_brakes(); // all or nothing
+                                   why = "a seat drive did not switch on (see the log)";
+                                   return false;
+                                 }
+                                 return true;
+                               },
+                               .engage_brakes = [&] {
+                                 stop_seat();
+                                 controller.engage_brakes();
+                                 if (seat)
+                                   seat->controller().engage_brakes();
+                               }});
   espp::Task rtps_task({.callback = [&](std::mutex &m, std::condition_variable &cv) -> bool {
                           if (!eth_ok)
                             return true;
@@ -541,6 +688,8 @@ extern "C" void app_main(void) {
                             return true;
                           }
                           joystick.set_ready(can_ok);
+                          if (seat && joystick.participant())
+                            seat->attach_rtps(*joystick.participant()); // the seat / swivel sticks
                           return true; // done
                         },
                         .task_config = {.name = "base_rtps", .stack_size_bytes = 8192}});
@@ -560,13 +709,13 @@ extern "C" void app_main(void) {
   espp::UsbDevice::Config usb_cfg;
   usb_cfg.pid = kUsbPid;
   usb_cfg.manufacturer = "rammp";
-  usb_cfg.product = "Base Linkages";
+  usb_cfg.product = kWithSeat ? "Chair (base + seat)" : "Base Linkages";
   usb_cfg.log_level = espp::Logger::Verbosity::INFO;
   espp::UsbDevice::CdcFunction cdc;
-  cdc.interface_name = "Base Linkages (serial frames)";
+  cdc.interface_name = kWithSeat ? "Chair (serial frames)" : "Base Linkages (serial frames)";
   usb_cfg.cdc = cdc;
   espp::UsbDevice::VendorFunction vendor;
-  vendor.interface_name = "Base Linkages (WebUSB)";
+  vendor.interface_name = kWithSeat ? "Chair (WebUSB)" : "Base Linkages (WebUSB)";
   vendor.webusb = true;
   vendor.landing_page_url = "esp-cpp.github.io/espp/apps/dispatcher_hub.html";
   usb_cfg.vendor = vendor;
@@ -678,7 +827,19 @@ extern "C" void app_main(void) {
                 .holo_w_deg = static_cast<float>(base::DriveController::kHoloCaps.w_deg_s),
                 .fwd_v = static_cast<float>(base::DriveController::kFwdCaps.v_mps),
                 .fwd_w_deg = static_cast<float>(base::DriveController::kFwdCaps.w_deg_s)},
+      .on_stop = [&] { stop_seat(); },
   });
+  std::optional<stem::StemModule> stem_module; // module 7: the seat (chair build)
+  if (seat)
+    stem_module.emplace(stem::StemModule::Config{
+        .controller = seat->controller(),
+        .swivel = &seat->swivel(),
+        .app = {.project = running.project_name,
+                .version = running.version,
+                .build = running.date + " " + running.time + " · elf " + elf_hash(),
+                .idf = running.idf_version},
+        .log_level = espp::Logger::Verbosity::INFO,
+    });
   std::atomic<bool> restart_pending{false};
 
   auto handle_ota_frame = [&](const Frame &frame, const send_fn &send) {
@@ -695,6 +856,7 @@ extern "C" void app_main(void) {
       }
       // never flash while a linkage may move
       controller.stop();
+      stop_seat();
       if (ota.begin(*image_size, ec))
         send(otap::make_ok(0));
       else
@@ -776,6 +938,14 @@ extern "C" void app_main(void) {
             base_module.handle_frame(frame, transport, send);
         },
         base::BaseModule::module_info());
+    if (stem_module)
+      dispatcher.register_module(
+          stem_proto::kModule,
+          [&, send, transport](const Frame &frame) {
+            if (!frame.is_reply())
+              stem_module->handle_frame(frame, static_cast<stem::StemModule::Transport>(transport), send);
+          },
+          stem::StemModule::module_info());
     dispatcher.set_device_info(usb_cfg.product, running.version);
     dispatcher.serve_discovery([send](std::span<const uint8_t> f) { send(f); });
   };
@@ -831,6 +1001,10 @@ extern "C" void app_main(void) {
   using TelemetryClock = std::chrono::steady_clock;
   std::array<TelemetryClock::time_point, base::BaseModule::kTransportCount> telemetry_stall_start{};
   std::array<TelemetryClock::time_point, base::BaseModule::kTransportCount> telemetry_next_send{};
+  // the seat's module 7 streams on its own period / stall clock (its snapshot reads six
+  // drives' status: CAN transactions, so only when its stream is due)
+  std::array<TelemetryClock::time_point, base::BaseModule::kTransportCount> seat_stall_start{};
+  std::array<TelemetryClock::time_point, base::BaseModule::kTransportCount> seat_next_send{};
   constexpr auto kTelemetryIdlePoll = 100ms;
   espp::Task telemetry_task(
       {.callback = [&](std::mutex &m, std::condition_variable &cv) -> bool {
@@ -886,6 +1060,49 @@ extern "C" void app_main(void) {
              logger.warn("Telemetry auto-paused on {}: the host stopped draining the endpoint", name);
            }
          }
+         // the seat (module 7), the same rules as STEM_V3's telemetry task
+         std::optional<stem::State> seat_state;
+         for (size_t i = 0; stem_module && i < base::BaseModule::kTransportCount; ++i) {
+           const auto transport = static_cast<Transport>(i);
+           const auto seat_transport = static_cast<stem::StemModule::Transport>(i);
+           if (!stem_module->streaming(seat_transport))
+             continue;
+           const char *name = transport == Transport::Vendor ? "WebUSB" : "CDC";
+           const bool connected =
+               transport == Transport::Vendor ? usb.is_vendor_connected() : usb.is_cdc_connected();
+           auto &stall_start = seat_stall_start[i];
+           if (!connected) {
+             stem_module->set_streaming(seat_transport, false);
+             stall_start = {};
+             logger.info("Seat telemetry stopped on {}: the host disconnected", name);
+             continue;
+           }
+           const auto period = std::chrono::milliseconds(stem_module->stream_period_ms(seat_transport));
+           auto &next_send = seat_next_send[i];
+           if (next_send == TelemetryClock::time_point{} || next_send > now + period)
+             next_send = now;
+           if (now < next_send) {
+             wake = std::min(wake, next_send);
+             continue;
+           }
+           next_send = now + period;
+           wake = std::min(wake, next_send);
+           if (paused)
+             continue;
+           if (!seat_state)
+             seat_state = seat->controller().snapshot(true);
+           const auto frame =
+               stem_module->build_state_frame(stem_proto::Msg::Telemetry, *seat_state, seat_transport);
+           if (sender(transport)(frame)) {
+             stall_start = {};
+           } else if (stall_start == TelemetryClock::time_point{}) {
+             stall_start = now;
+           } else if (now - stall_start > kTelemetryStallTimeout) {
+             stem_module->set_streaming(seat_transport, false);
+             stall_start = {};
+             logger.warn("Seat telemetry auto-paused on {}: the host stopped draining the endpoint", name);
+           }
+         }
          {
            std::unique_lock<std::mutex> lock(m);
            cv.wait_until(lock, wake);
@@ -897,7 +1114,8 @@ extern "C" void app_main(void) {
   if (usb_ok) {
     rx_task.start();
     telemetry_task.start();
-    logger.info("USB ready (modules: OTA 0, core dump 4, base 8); open web/base_console.html");
+    logger.info("USB ready (modules: OTA 0, core dump 4, base 8{}); open web/base_console.html{}",
+                seat ? ", seat 7" : "", seat ? " or web/chair_console.html" : "");
   }
 
   if (ota.is_pending_verify()) {
@@ -918,13 +1136,17 @@ extern "C" void app_main(void) {
   // --------------------------------------------------------------------------
   // Console CLI
   // --------------------------------------------------------------------------
-  static auto cli = std::make_unique<cli::Cli>(make_cli_menu(controller, wheels, drive));
+  auto root_menu = make_cli_menu(controller, wheels, drive, [&] { stop_seat(); });
+  if (seat)
+    root_menu->Insert(seat->make_cli_menu("seat")); // `seat` enters the seat's commands, `exit` comes back
+  static auto cli = std::make_unique<cli::Cli>(std::move(root_menu));
   std::thread([cli_ptr = cli.get()] {
     espp::Cli input(*cli_ptr);
     input.Start();
   }).detach();
   logger.info("CLI ready: status, jog <node> <deg>, sign <node> <1|-1|0>, ref <node> <s>, corner <FL|FR|RL|RR> <s>, mid <L|R> <a1> <a2>, "
-              "stop, brakes, release, off <node>, off_all, reset_fault, torque_limit_permille <n>");
+              "stop, brakes, release, off <node>, off_all, reset_fault, torque_limit_permille <n>{}",
+              seat ? "; seat (the seat's commands: help there, exit back)" : "");
 
   while (true)
     std::this_thread::sleep_for(1s);

@@ -129,7 +129,7 @@ void test_reference_variants() {
              "reference theta2");
 
   // fk_reference inverts ik_reference at a few relative offsets
-  for (const auto [dx, dy] : {std::pair{0.0f, 0.0f}, std::pair{-50.0f, 100.0f},
+  for (const auto &[dx, dy] : {std::pair{0.0f, 0.0f}, std::pair{-50.0f, 100.0f},
                               std::pair{80.0f, 300.0f}, std::pair{-100.0f, 20.0f}}) {
     stem::IkSolution rel_ik{};
     if (!stem::solve_ik_for_m3_reference(dx, dy, ref, rel_ik)) {

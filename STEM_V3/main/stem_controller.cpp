@@ -72,6 +72,18 @@ StemController::StemController(const Config &config)
   for (uint8_t i = 0; i < kPairCount; ++i) {
     actuator(static_cast<Pair>(i)).set_position_limits(config_.min_deg[i], config_.max_deg[i]);
   }
+  if (!set_stream_tuning(config_.stream_lead_s, config_.stream_every)) {
+    set_stream_tuning(0.35f, 1);
+  }
+}
+
+bool StemController::set_stream_tuning(float lead_s, uint8_t every) {
+  if (!std::isfinite(lead_s) || lead_s < 0.1f || lead_s > 0.6f || every < 1 || every > 4) {
+    return false;
+  }
+  stream_lead_s_.store(lead_s);
+  stream_every_.store(every);
+  return true;
 }
 
 PairedEyouActuator &StemController::actuator(Pair pair) {
@@ -135,6 +147,7 @@ StemController::Result StemController::set_seat_tilt(float tilt_deg, float rpm) 
     return replanned;
   }
   float seat_deg = 0.0f;
+  std::array<float, 2> m3{NAN, NAN}; // where M3 is: the recline limit depends on it
   if (target_valid_) {
     IkSolution solution{};
     if (!solve_ik_for_m3_reference(target_x_, target_y_, config_.reference, solution,
@@ -142,20 +155,35 @@ StemController::Result StemController::set_seat_tilt(float tilt_deg, float rpm) 
       return Result::Unreachable; // cannot happen for an accepted target
     }
     seat_deg = -solution.m3_angle_deg + tilt_deg;
+    m3 = solution.m3;
   } else {
-    std::array<float, 2> seat_position{};
-    if (!config_.m3_seat.get_position(seat_position)) {
+    std::array<float, 2> seat_position{}, m1_position{}, m2_position{};
+    if (!config_.m3_seat.get_position(seat_position) || !config_.m1_seat.get_position(m1_position) ||
+        !config_.m2_seat.get_position(m2_position)) {
       // without the live seat angle the tilt change has no base: a failed
       // read must not turn a small adjustment into a move to `tilt_deg`
-      logger_.error("seat tilt rejected: could not read the seat pair position");
+      logger_.error("seat tilt rejected: could not read the pair positions");
       return Result::ActuatorFailed;
     }
     seat_deg = seat_position[0] - previous_tilt + tilt_deg;
+    IkSolution fk{};
+    if (solve_fk_reference(-m1_position[0], -m2_position[0], config_.reference, fk,
+                           config_.geometry)) {
+      m3 = fk.m3;
+    }
   }
   constexpr auto kSeat = static_cast<uint8_t>(Pair::M3_Seat);
-  if (!config_.operable.tilt_contains(tilt_deg)) {
-    logger_.warn("seat tilt {:.1f} deg outside the operable range [{}, {}] deg from level",
-                 tilt_deg, config_.operable.tilt_min_deg, config_.operable.tilt_max_deg);
+  // Recline limit at this M3 (operable_range.hpp Rev D: it falls toward the
+  // bottom-front of the window). A change toward level is always allowed, so a seat
+  // left past the limit (Set pair, older firmware) can be brought back.
+  const bool toward_level = std::fabs(tilt_deg) <= std::fabs(previous_tilt) &&
+                            tilt_deg * previous_tilt >= 0.0f;
+  if (!config_.operable.tilt_contains(tilt_deg) ||
+      (!config_.operable.tilt_contains(tilt_deg, m3[0], m3[1]) && !toward_level)) {
+    logger_.warn("seat tilt {:.1f} deg outside the operable range at M3 ({:.1f}, {:.1f}): "
+                 "[{}, {:.0f}] deg from level",
+                 tilt_deg, m3[0], m3[1], config_.operable.tilt_min_deg,
+                 config_.operable.tilt_max_at(m3[0], m3[1]));
     return Result::OutOfLimits;
   }
   if (seat_deg < config_.min_deg[kSeat] || seat_deg > config_.max_deg[kSeat]) {
@@ -190,7 +218,8 @@ bool StemController::solve(float x_rel, float y_rel, PoseCommand &out) const {
                      out.pair_deg[i] <= config_.max_deg[i];
   }
   out.within_limits =
-      in_pair_limits && config_.operable.contains(out.pair_deg, seat_tilt_deg_.load());
+      in_pair_limits && config_.operable.contains(out.pair_deg, seat_tilt_deg_.load(),
+                                                  solution.m3[0], solution.m3[1]);
   return true;
 }
 
@@ -219,9 +248,13 @@ StemController::Result StemController::move_to(float x_rel, float y_rel, float r
   }
   if (!pose.within_limits) {
     logger_.warn("move x={:.1f} y={:.1f}: pair angles ({:.1f}, {:.1f}, {:.1f}) outside the "
-                 "operable range (enc101 {:.1f}, enc103 {:.1f})",
+                 "operable range (enc101 {:.1f}, enc103 {:.1f}; M3 ({:.1f}, {:.1f}), window "
+                 "x {}..{} y {}..{}; tilt {:.1f}, recline limit there {:.0f})",
                  x_rel, y_rel, pose.pair_deg[0], pose.pair_deg[1], pose.pair_deg[2],
-                 -pose.pair_deg[0], -pose.pair_deg[1]);
+                 -pose.pair_deg[0], -pose.pair_deg[1], pose.solution.m3[0], pose.solution.m3[1],
+                 config_.operable.m3_x_min, config_.operable.m3_x_max, config_.operable.m3_y_min,
+                 config_.operable.m3_y_max, seat_tilt_deg_.load(),
+                 config_.operable.tilt_max_at(pose.solution.m3[0], pose.solution.m3[1]));
     return Result::OutOfLimits;
   }
   if (any_zero_mismatch_unlocked() && recheck_mismatch_unlocked()) {
@@ -236,6 +269,16 @@ StemController::Result StemController::move_to(float x_rel, float y_rel, float r
 bool StemController::moving() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return run_.has_value();
+}
+
+bool StemController::target(float &x_rel, float &y_rel) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!target_valid_) {
+    return false;
+  }
+  x_rel = target_x_;
+  y_rel = target_y_;
+  return true;
 }
 
 float StemController::tilt_of(const LevelTrajectory::Pairs &pairs) const {
@@ -297,9 +340,25 @@ StemController::Result StemController::start_move_unlocked(float x_rel, float y_
     return Result::OutOfLimits;
   }
   const auto now = Clock::now();
-  // A re-plan keeps the running move's last set-points.
+  // A re-plan keeps the running move's last set-points (and its streaming mode).
   LevelTrajectory::Pairs sent = run_ ? run_->sent : start;
-  if (!run_) {
+  const bool velocity = run_ ? run_->velocity
+                             : kVelocityStreamingBuilt && stream_mode() == StreamMode::Velocity &&
+                                   heartbeat_verified_.load();
+  if (!run_ && velocity) {
+    // Velocity streaming (optional): every pair in profile velocity at 0, ramp kStreamAccel.
+    for (uint8_t i = 0; i < kPairCount; ++i) {
+      if (!actuator(static_cast<Pair>(i)).enter_velocity_mode(kStreamAccel)) {
+        logger_.error("move rejected: the {} pair did not take velocity streaming",
+                      stem::to_string(static_cast<Pair>(i)));
+        for (uint8_t k = 0; k < kPairCount; ++k) {
+          actuator(static_cast<Pair>(k)).hold_position();
+        }
+        restore_profile_unlocked();
+        return Result::ActuatorFailed;
+      }
+    }
+  } else if (!run_) {
     // Profile position streaming: every pair holding where it is (mode 1,
     // enabled, target = actual), with a fast drive ramp so the drive follows the
     // plan's own (gentle) acceleration instead of adding a lag of its own.
@@ -316,6 +375,9 @@ StemController::Result StemController::start_move_unlocked(float x_rel, float y_
     }
   }
   run_.emplace();
+  run_->velocity = velocity;
+  last_service_ticks_.store(now.time_since_epoch().count());
+  velocity_active_.store(velocity);
   run_->sent = sent;
   run_->plan = std::move(plan);
   run_->speed_deg_s = speed_deg_s;
@@ -338,8 +400,10 @@ StemController::Result StemController::start_move_unlocked(float x_rel, float y_
 void StemController::service() {
   std::lock_guard<std::mutex> lock(mutex_);
   if (!run_) {
+    velocity_active_.store(false);
     return;
   }
+  last_service_ticks_.store(Clock::now().time_since_epoch().count());
   auto &r = *run_;
   const auto now = Clock::now();
   const float dt = std::clamp(std::chrono::duration<float>(now - r.last).count(), 0.0f, 0.5f);
@@ -417,7 +481,82 @@ void StemController::service() {
   }
 
   r.t += dt * r.rate;
-  service_position_unlocked(r, measured, now, dt);
+  if (r.velocity) {
+    service_velocity_unlocked(r, measured, now);
+  } else {
+    service_position_unlocked(r, measured, now, dt);
+  }
+}
+
+std::string StemController::set_stream_mode(StreamMode mode) {
+  if (mode == StreamMode::Velocity) {
+    if (!kVelocityStreamingBuilt) {
+      return "not built in (menuconfig: velocity streaming, off by default)";
+    }
+    if (!heartbeat_verified_.load()) {
+      return "run heartbeat_test first (every seat drive must fault when the heartbeat stops)";
+    }
+  }
+  stream_mode_.store(static_cast<uint8_t>(mode));
+  logger_.warn("pose-move streaming: {} (from the next move)",
+               mode == StreamMode::Velocity ? "VELOCITY" : "position");
+  return "";
+}
+
+// Velocity streaming (optional, see StreamMode): each tick every pair gets the plan's own
+// speed one tick ahead plus kGain x its position error, clamped; the guards above (level,
+// stall, limits) run as for position streaming. At the end each pair is brought onto the
+// final pose, then held in profile position. A dead board: the heartbeat watchdog faults
+// every drive within 300 ms (heartbeat_test), and the drives' brakes hold.
+void StemController::service_velocity_unlocked(Run &r, const LevelTrajectory::Pairs &measured,
+                                               Clock::time_point now) {
+  constexpr float kLook = 0.12f;      // s: about one service tick
+  constexpr float kGain = 2.0f;       // 1/s: position error -> velocity
+  constexpr float kEndTolerance = 0.15f;
+  const float duration = r.plan.duration();
+  const auto &end = r.plan.end();
+  const bool at_end = r.t >= duration;
+  const auto now_plan = at_end ? end : r.plan.at(r.t);
+  const auto next_plan = at_end ? end : r.plan.at(std::min(r.t + kLook * r.rate, duration));
+  const float v_max = 1.5f * r.speed_deg_s + 5.0f;
+  std::array<float, kPairCount> v{};
+  float worst = 0.0f;
+  for (size_t i = 0; i < kPairCount; ++i) {
+    const float error = now_plan[i] - measured[i];
+    worst = std::max(worst, std::fabs(end[i] - measured[i]));
+    v[i] = std::clamp((next_plan[i] - now_plan[i]) / kLook + kGain * error, -v_max, v_max);
+  }
+  if (at_end) {
+    if (!r.final_sent) {
+      r.final_sent = true;
+      r.final_since = now;
+    }
+    const bool timed_out = now - r.final_since > std::chrono::milliseconds(3000);
+    if (worst < kEndTolerance || timed_out) {
+      bool ok = true;
+      for (uint8_t i = 0; i < kPairCount; ++i) {
+        ok = actuator(static_cast<Pair>(i)).stream_velocity(0.0f) && ok;
+      }
+      for (uint8_t i = 0; i < kPairCount; ++i) {
+        ok = actuator(static_cast<Pair>(i)).hold_position() && ok; // profile position, holding
+      }
+      run_.reset();
+      velocity_active_.store(false);
+      restore_profile_unlocked();
+      logger_.info("level move done ({:.2f} deg from the target, velocity streaming){}{}", worst,
+                   timed_out ? " - settle timed out, check" : "", ok ? "" : " - a pair did not confirm the hold");
+      return;
+    }
+  }
+  constexpr Pair order[] = {Pair::M3_Seat, Pair::M1_Seat, Pair::M2_Seat};
+  for (const Pair pair : order) {
+    if (!actuator(pair).stream_velocity(v[static_cast<uint8_t>(pair)])) {
+      logger_.error("level move STOPPED: the {} pair did not take its velocity", stem::to_string(pair));
+      stop_unlocked();
+      return;
+    }
+  }
+  r.sent = next_plan;
 }
 
 // Position streaming: each tick hands every pair the plan's set-point kLead
@@ -427,7 +566,7 @@ void StemController::service() {
 // stopping at its last set-point.
 void StemController::service_position_unlocked(Run &r, const LevelTrajectory::Pairs &measured,
                                                Clock::time_point now, float dt) {
-  constexpr float kLead = 0.2f;       // s of plan ahead of the clock
+  const float kLead = stream_lead_s_.load(); // s of plan ahead of the clock (Config::stream_lead_s)
   constexpr float kTick = 0.1f;       // nominal service period, s
   constexpr float kMinStepDeg = 0.002f;
   const float duration = r.plan.duration();
@@ -450,6 +589,10 @@ void StemController::service_position_unlocked(Run &r, const LevelTrajectory::Pa
   }
   const float t_cmd = std::min(r.t + kLead * r.rate, duration);
   const bool last = t_cmd >= duration;
+  // send every stream_every ticks (the last set-point at once); the guards above ran anyway
+  if (!last && ++r.ticks_since_send < stream_every_.load()) {
+    return;
+  }
   const auto target = last ? end : r.plan.at(t_cmd);
   float step = 0.0f;
   for (size_t i = 0; i < kPairCount; ++i) {
@@ -480,11 +623,43 @@ void StemController::service_position_unlocked(Run &r, const LevelTrajectory::Pa
   }
   r.busy = false;
   const float v_max = 1.5f * r.speed_deg_s + 5.0f;
-  const float period = std::max(dt, kTick);
+  // the time the step covers: dt (as before) when every tick sends; with stream_every > 1,
+  // the time since the last set-point went out
+  const float since_send = stream_every_.load() > 1 && r.last_send != Clock::time_point{}
+                               ? std::chrono::duration<float>(now - r.last_send).count()
+                               : dt;
+  const float period = std::max(since_send, kTick);
+  // Optional (stream_plan_speed, default on): each pair's speed is the plan's own speed NOW (at
+  // the plan clock r.t, times the rate); the set-point kLead ahead is only where to head. The
+  // drives then run the plan's speed profile in step with the clock, and a late tick leaves them
+  // at the last speed with kLead of room before the set-point. The last set-point is below.
+  // (2026-12-08: the 12-07 version took the speed at t_cmd, a lead early, which braked the drives
+  // a lead early and dipped mid-move in test/seat_motion_host_test.cpp; at the clock it is the
+  // smoothest of the variants tried there.)
+  LevelTrajectory::Pairs plan_speed{};
+  const bool use_plan_speed = stream_plan_speed_.load() && !last;
+  if (use_plan_speed) {
+    constexpr float kH = 0.05f;
+    const auto a = r.plan.at(std::max(r.t - kH, 0.0f));
+    const auto b = r.plan.at(std::min(r.t + kH, duration));
+    for (size_t i = 0; i < kPairCount; ++i) {
+      plan_speed[i] = std::fabs(b[i] - a[i]) / (2.0f * kH) * r.rate;
+    }
+  }
+  // The last set-point: each pair covers what is left of its OWN travel (measured -> end) in the
+  // plan's remaining time, so the pairs arrive together instead of creeping in. (Until 2026-12-08
+  // the last speed was step / period only: with the drives a lead behind the set-points, that left
+  // 1-5 deg to cover at 0.2-2 deg/s - a creep and a 3 s "settle timed out" in the seat motion
+  // host test. Never faster than the plan's own average over that time, and v_max still caps it.)
+  const float left_s = std::max((duration - r.t) / std::max(r.rate, 0.1f), kTick);
   constexpr Pair order[] = {Pair::M3_Seat, Pair::M1_Seat, Pair::M2_Seat};
   for (const Pair pair : order) {
     const auto i = static_cast<uint8_t>(pair);
-    const float velocity = std::clamp(std::fabs(target[i] - r.sent[i]) / period, 0.2f, v_max);
+    float speed = use_plan_speed ? plan_speed[i] : std::fabs(target[i] - r.sent[i]) / period;
+    if (last) {
+      speed = std::max(speed, std::fabs(target[i] - measured[i]) / left_s);
+    }
+    const float velocity = std::clamp(speed, 0.2f, v_max);
     if (!actuator(pair).stream_setpoint(target[i], velocity)) {
       logger_.error("level move STOPPED: the {} pair did not take its set-point", stem::to_string(pair));
       stop_unlocked();
@@ -492,6 +667,8 @@ void StemController::service_position_unlocked(Run &r, const LevelTrajectory::Pa
     }
   }
   r.sent = target;
+  r.last_send = now;
+  r.ticks_since_send = 0;
   if (last) {
     r.final_sent = true;
     r.final_since = now;
@@ -499,7 +676,7 @@ void StemController::service_position_unlocked(Run &r, const LevelTrajectory::Pa
 }
 
 StemController::Result StemController::home(float rpm, PoseCommand *out) {
-  return move_to(0.0f, 0.0f, rpm, out);
+  return move_to(config_.home_x - config_.reference.x, config_.home_y - config_.reference.y, rpm, out);
 }
 
 StemController::Result StemController::set_pair(Pair pair, float degrees, float rpm) {
@@ -534,8 +711,10 @@ bool StemController::stop() {
 }
 
 bool StemController::stop_unlocked() {
+  stop_count_.fetch_add(1);
   const bool had_run = run_.has_value();
   run_.reset(); // service() stops streaming set-points
+  velocity_active_.store(false);
   // A set-point nobody acknowledged, stuck in the TWAI queue, would delay the
   // halt frames behind it: drop it first (CanBus::flush_pending, see Config).
   if (config_.flush_pending_commands) {

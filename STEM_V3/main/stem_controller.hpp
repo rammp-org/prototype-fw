@@ -17,6 +17,10 @@
 #include <string>
 #include <string_view>
 
+#if __has_include("sdkconfig.h")
+#include "sdkconfig.h" // CONFIG_*_VELOCITY_STREAMING (optional, off by default)
+#endif
+
 #include "base_component.hpp"
 #include "can_bus.hpp"
 #include "eyou_motor.hpp"
@@ -98,8 +102,8 @@ struct PoseCommand {
 class StemController : public espp::BaseComponent {
 public:
   struct Config {
-    PairedEyouActuator &m1_seat; ///< base motor M1 (motors 102 primary / 101)
-    PairedEyouActuator &m2_seat; ///< base motor M2 (104 / 103)
+    PairedEyouActuator &m1_seat; ///< base motor M1 (motors 92 primary / 91; were 102 / 101)
+    PairedEyouActuator &m2_seat; ///< base motor M2 (94 / 93; were 104 / 103)
     PairedEyouActuator &m3_seat; ///< seat tilt M3 (106 / 105)
     std::span<EyouMotor> motors; ///< every motor, for telemetry (ids reported as-is)
     bool can_ok{true};           ///< whether the CAN bus came up (reported in State)
@@ -116,11 +120,16 @@ public:
     // Pose moves (MOVE / HOME) run as seat-level trajectories at the requested
     // rpm (pair output; 1 rpm = 6 deg/s on the fastest pair). Set pair moves still
     // use the drive profile below.
-    float default_move_rpm{2.0f}; ///< MOVE / HOME speed when the caller passes 0
+    float default_move_rpm{4.0f}; ///< MOVE / HOME speed when the caller passes 0 (2x since 2026-12-04, was 2)
     float default_set_rpm{5.0f};  ///< SET pair speed when the caller passes 0
     float max_rpm{10.0f};         ///< requested speeds are clamped to (0, max_rpm]
     GeometryConfig geometry{};
     IkReference reference{kFullDownReference};
+    /// HOME target: M3 (absolute, analysis frame, mm). The IK reference (170, 230) was
+    /// home until Rev E of operable_range.hpp put it outside the clearance region (too close
+    /// to the deck wires); since 2026-12-07 home is the operating-window study home.
+    float home_x{120.0f};
+    float home_y{290.0f};
     /// Torque limit (0x6072, per-thousand of rated) written to every motor by
     /// set_torque_limit(); a request above max_torque_permille is refused, so
     /// the person who flashed the firmware bounds what a browser may ask for.
@@ -141,9 +150,19 @@ public:
     /// writes it at boot; restored when a pose move ends.
     EyouMotor::ProfilePositionConfig profile{60.0f, 20.0f, 20.0f};
     /// Pose moves: acceleration of the fastest pair along the path (deg/s^2).
-    float move_accel_deg_s2{20.0f};
+    float move_accel_deg_s2{40.0f}; // 2x since 2026-12-04 (was 20)
     /// Pose moves: speed cap of the fastest pair (deg/s), whatever rpm asks for.
-    float max_move_speed_deg_s{18.0f};
+    float max_move_speed_deg_s{36.0f}; // 2x since 2026-12-04 (was 18)
+    /// Pose-move position streaming (runtime: set_stream_tuning, CLI `stream_tuning`):
+    /// each set-point is the plan stream_lead_s ahead of the plan clock, sent every
+    /// stream_every service ticks (~0.12 s each). A late tick used to leave the drives
+    /// arriving at their set-point and decelerating (choppy): 0.35 s since 2026-12-07
+    /// (was 0.2), so a tick up to ~0.3 s late still finds the drive cruising; with the
+    /// set-point speed taken from the plan at the plan clock (set_stream_plan_speed, on by
+    /// default; 2026-12-08) a longer lead adds no start surge and no early braking. Every
+    /// set-point is a point of the planned, limit-checked path.
+    float stream_lead_s{0.35f};
+    uint8_t stream_every{1};
     /// Seat-level guard during a pose move: the whole move slows as the
     /// measured seat drifts off the plan (full speed within level_hold_deg / 2,
     /// stopped at level_hold_deg, all pairs together), STOPs beyond
@@ -189,7 +208,55 @@ public:
   void service();
   /// A pose move is running.
   bool moving() const;
+  /// The current pose target (x_rel, y_rel) if one is valid. Cheap (no CAN): the
+  /// seat joystick compares it with its own last command to notice another source.
+  bool target(float &x_rel, float &y_rel) const;
+  /// Bumps on every STOP (stop(), engage_brakes(), the guards' stops): the seat
+  /// joystick pauses when it changes.
+  uint32_t stop_count() const { return stop_count_.load(); }
   Result home(float rpm, PoseCommand *out = nullptr);
+  /// Pose-move streaming mode. Position (default): profile-position set-points (see
+  /// Config::stream_lead_s). Velocity (OPTIONAL, built only with
+  /// CONFIG_SEAT_VELOCITY_STREAMING / CONFIG_STEM_VELOCITY_STREAMING, off by default): the
+  /// drives run profile velocity, each tick a velocity of the plan's own speed plus a
+  /// correction toward the plan. A board that stops talking leaves each drive at its last
+  /// velocity until its heartbeat watchdog faults it (300 ms), so velocity is refused until
+  /// heartbeat_test has passed this boot (set_heartbeat_verified).
+  enum class StreamMode : uint8_t { Position = 0, Velocity = 1 };
+  /// "" when set, else why not. Takes effect at the next pose move.
+  std::string set_stream_mode(StreamMode mode);
+  StreamMode stream_mode() const { return static_cast<StreamMode>(stream_mode_.load()); }
+  /// A velocity-streaming move whose service() has not run for 300 ms: the heartbeat task
+  /// stops beating while this is true, so the drives' watchdog stops a move whose motion
+  /// loop hangs (the heartbeat alone only covers a dead board). Lock-free.
+  bool velocity_loop_stale() const {
+    if (!velocity_active_.load()) {
+      return false;
+    }
+    const auto age = Clock::now().time_since_epoch().count() - last_service_ticks_.load();
+    return age > std::chrono::duration_cast<Clock::duration>(std::chrono::milliseconds(300)).count();
+  }
+  /// Every seat drive faulted when this board's heartbeat paused (heartbeat_test).
+  void set_heartbeat_verified(bool verified) { heartbeat_verified_.store(verified); }
+  bool heartbeat_verified() const { return heartbeat_verified_.load(); }
+  static constexpr bool kVelocityStreamingBuilt =
+#if defined(CONFIG_SEAT_VELOCITY_STREAMING) || defined(CONFIG_STEM_VELOCITY_STREAMING)
+      true;
+#else
+      false;
+#endif
+  /// Pose-move streaming: set-point lead (0.1..0.6 s) and send every n service ticks
+  /// (1..4). Takes effect on the next tick; false (unchanged) when out of range.
+  bool set_stream_tuning(float lead_s, uint8_t every);
+  float stream_lead_s() const { return stream_lead_s_.load(); }
+  /// Position streaming: each set-point's speed is the plan's speed at the plan clock (true,
+  /// the default since 2026-12-07; at the clock since 12-08) or step / period (false: the Nov
+  /// STEM-rig baseline, which sends a start surge of up to 1.5x + 5 deg/s on every move's first
+  /// set-point). Either way the last set-point covers each pair's remaining travel in the
+  /// plan's remaining time (2026-12-08). Until reboot.
+  void set_stream_plan_speed(bool on) { stream_plan_speed_.store(on); }
+  bool stream_plan_speed() const { return stream_plan_speed_.load(); }
+  uint8_t stream_every() const { return stream_every_.load(); }
 
   /// Drive one pair to an absolute position (clamped by the pair itself).
   Result set_pair(Pair pair, float degrees, float rpm);
@@ -315,14 +382,26 @@ private:
     LevelTrajectory::Pairs sent{}; ///< last set-point handed to each pair
     bool final_sent{false};
     Clock::time_point final_since{}, busy_since{};
+    Clock::time_point last_send{}; ///< when the last set-point went out
+    uint8_t ticks_since_send{0};
+    bool velocity{false}; ///< this move streams velocities (StreamMode::Velocity)
     bool busy{false};
   };
   void service_position_unlocked(Run &r, const LevelTrajectory::Pairs &measured,
                                  Clock::time_point now, float dt);
+  void service_velocity_unlocked(Run &r, const LevelTrajectory::Pairs &measured,
+                                 Clock::time_point now);
   Result start_move_unlocked(float x_rel, float y_rel, float speed_deg_s);
   static constexpr float kStreamAccel = 200.0f; ///< drive ramp while streaming set-points, deg/s^2
   static constexpr float kStopDecel = 120.0f;     ///< STOP / engage deceleration, deg/s^2
   void restore_profile_unlocked();
+  std::atomic<float> stream_lead_s_{0.35f};
+  std::atomic<uint8_t> stream_mode_{0};
+  std::atomic<bool> stream_plan_speed_{true};
+  std::atomic<bool> velocity_active_{false};               // a velocity-streaming move runs
+  std::atomic<Clock::rep> last_service_ticks_{0};          // service() of that move, Clock ticks
+  std::atomic<bool> heartbeat_verified_{false};
+  std::atomic<uint8_t> stream_every_{1};
   // seat tilt from level of a pair triple; NAN when the cranks have no FK
   float tilt_of(const LevelTrajectory::Pairs &pairs) const;
   bool any_zero_mismatch_unlocked() const;
@@ -345,6 +424,7 @@ private:
   std::optional<Run> run_;
   std::atomic<bool> measuring_{false};
   std::atomic<bool> brakes_engaged_{false};
+  std::atomic<uint32_t> stop_count_{0}; // stop_unlocked() calls (see stop_count())
   float target_x_{0.0f};
   float target_y_{0.0f};
   // pair balance (mutex_ held)

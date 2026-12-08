@@ -122,3 +122,10 @@ other).
 
 The page works offline too: without a device it draws the reference pose from
 the geometry in `Geometry.md` and the drag / IK preview still runs.
+
+## Inside the chair console
+
+`../../base_linkage/web/chair_console.html` shows this console next to the base-linkage console over
+the same USB link(s), with one STOP ALL. It loads this page as `stem_console.html?hosted`: the Connect
+buttons are hidden and the chair page forwards this module's frames (module 7). STOP or Esc here
+also stops the other console. Opened without `?hosted` this page works exactly as before.

@@ -33,3 +33,14 @@ flags=(-std=c++20 -Wall -Wextra -I ../main)
 # stubs/ stands in for espp's logger / NVS and the CAN adapter
 "$CXX" "${flags[@]}" -I stubs -o "$out/swivel" swivel_host_test.cpp ../main/seat_swivel.cpp
 "$out/swivel"
+# seat joystick: rate jog of the 5-bar from the RTPS seat stick (deadband, dead man,
+# gating, edge hold, pause when another source moves the seat)
+"$CXX" "${flags[@]}" -o "$out/seat_joystick" seat_joystick_host_test.cpp
+"$out/seat_joystick"
+# seat pose-move streaming: StemController + PairedEyouActuator on six simulated drives
+# (sim_motor/), real time, ~1 min: smoothness against the Nov baseline on the chair's uneven
+# ticks, every move settles, the velocity-streaming gates (timing based: run on an idle PC)
+"$CXX" "${flags[@]}" -I sim_motor -I stubs -I ../../components/paired_eyou_actuator -o "$out/seat_motion" \
+  seat_motion_host_test.cpp ../main/stem_controller.cpp ../main/ik_5bar.cpp \
+  ../../components/paired_eyou_actuator/paired_eyou_actuator.cpp -pthread
+"$out/seat_motion"

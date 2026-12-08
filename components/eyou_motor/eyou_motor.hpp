@@ -73,6 +73,13 @@ public:
   // Write 0x6081 + 0x607A and hand the set-point over (new set-point bit 4,
   // wait for the acknowledge, release bit 4). Clamped to the position limits.
   bool stream_setpoint(float target_degrees, float velocity_degrees_per_second);
+  // Velocity streaming (profile velocity, mode 3), only for StemController's optional
+  // velocity streaming (CONFIG_SEAT_VELOCITY_STREAMING / CONFIG_STEM_VELOCITY_STREAMING, off
+  // by default). The drive must already be operation enabled; target velocity 0, the ramp
+  // 0x6083 / 0x6084, mode 3 (verified). hold_position() returns to profile position.
+  bool enter_velocity_mode(float ramp_degrees_per_second_squared, uint32_t timeout_ms = 200);
+  // Target velocity (0x60FF), degrees per second at the output, signed. Mode 3 only.
+  bool set_target_velocity(float degrees_per_second);
   // Drive the DS402 state machine to Operation Enabled.
   // Enable the drive (DS402 sequence to Operation Enabled, profile position
   // mode prepared first). A drive in Fault gets its fault reset on the way.

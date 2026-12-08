@@ -1,0 +1,25 @@
+// ---- harness (not from app.js) ----
+const LOG = [];
+function logLine(cls, text) { LOG.push(text); }
+// goTo's planning decisions, without the live run: the stages a Go would send
+export function planGo(from, goal) {
+  LOG.length = 0;
+  let keys = ['FL', 'FR', 'RL', 'RR', 'L', 'R'].filter((k) => errOf(valOf(goal, k), valOf(from, k)) > ARRIVE_DEG);
+  if (!keys.length) return {stages: []};
+  const plan = rampPlan(from, keys, goal);
+  if (plan === 'refused') return {refused: LOG.join(' | ')};
+  if (plan) return {stages: plan, ramp: true};
+  const why = pathProblem(from, keys, goal);
+  if (why) {
+    const cs = keys.filter((k) => !isMidKey(k)), ms = keys.filter(isMidKey);
+    for (const [s1, s2] of [[ms, cs], [cs, ms]]) {
+      if (!s1.length || !s2.length || pathProblem(from, s1, goal)) continue;
+      const mid = clonePose(from); for (const k of s1) setKey(mid, k, goal);
+      if (pathProblem(mid, s2, goal)) continue;
+      return {stages: [{keys: s1, goal: mid}, {keys: s2, goal}]};
+    }
+    return {refused: why};
+  }
+  return {stages: [{keys, goal}]};
+}
+export {presetPose, HOME, M, CORNER_MIN_S, CORNER_MAX_S, sideStatus, midIK, levelPose, REST, clonePose};

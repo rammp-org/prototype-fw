@@ -126,3 +126,61 @@ npm run build        # writes ../base_console.html
 
 `src/assets/` holds the CAD meshes and geometry exported from Ken's STEP (scene.json,
 mesh.b64), the same data as the motion-study viewer.
+
+## Chair console (base + seat): `chair_console.html`
+
+`chair_console.html` (this folder) is one page for the whole chair. It shows the base-linkage console
+(`base_console.html`, module 8) and the STEM seat console
+(`../STEM_V3/web/stem_console.html`, module 7), each unchanged, side by side or one at a
+time, over one set of USB links, with one **STOP ALL**.
+
+It works today with **two boards** (base board + STEM board, one USB cable each) and later
+with **one combined board** (one cable, both modules), with no change: each board is asked
+which modules it runs (the dispatcher's discovery request) and its traffic goes to the
+matching console.
+
+### Run
+
+Chrome or Edge. Keep the folder layout: the page loads `base_console.html` from this folder and
+`../../STEM_V3/web/stem_console.html`. Double-click `chair_console.html`, then
+**Connect board (WebUSB)** once per board. The pills show which board serves the base and
+which the seat. *Connect board (Web Serial)* uses a board's CDC port instead.
+
+Both consoles open with `?hosted`: they hide their own Connect buttons and talk through
+this page. Opened directly (no `?hosted`) they work stand-alone, exactly as before.
+
+### The Chair panel (the default view)
+
+Everything needed to move the chair on one screen: STOP ALL; brakes for the base and the seat
+(each, or both at once); torque limits; the last warning from each; base poses (Home,
+Holonomic, Forward mode: one click moves all six linkages) and driving (mode buttons and a
+hold-to-run pad with a turn slider); the seat position (live x / y / tilt, Home / Up /
+Forward / Rear / Down, or an x / y target) and tilt; the swivel (live angle, jogs, Front, an
+angle). The panel does not speak the protocols: the two consoles run hidden behind it, post
+a status summary and take its commands, so every move goes through the same planning and
+checks as in the consoles. The Base / Seat / Side by side buttons show the full consoles.
+
+**Confirmations:** no pop-up dialogs anywhere. A risky action (release brakes, zero-align,
+measure mode, swivel zero / protocol) arms its button on the first click (amber, "Click again
+to confirm") and acts on a second click within 5 s. The same in both consoles and the panel.
+
+### STOP
+
+- **STOP ALL** (top right), **Esc** or **Space** on this page: STOP to every connected module.
+- **STOP** or **Esc** inside either console: that console stops as before, and the chair page
+  then stops the other one too.
+- Each STOP is also sent directly by this page as a backstop (STOP is idempotent).
+
+This is a software stop through USB. It does not replace the boards' own watchdogs, and the
+power switch is still the e-stop. With two boards, a STOP only reaches a board whose USB link
+is up.
+
+### Limits / not yet
+
+- Side by side needs a wide screen (about 2200 px or more); each console is laid out for a full
+  window. Narrower screens default to one console at a time (Base / Seat buttons).
+- At most two boards. A second board offering a module that is already connected is refused.
+- No combined 3D view (seat on the base) yet: each console keeps its own model.
+- Headless test: `../test/chair_console_test.py` (fake boards answering discovery) covers routing, both
+  directions, STOP fan-out from every place, a refused duplicate board, disconnect and a
+  combined board. It has not been run against real boards yet.

@@ -230,7 +230,12 @@ void BaseModule::handle_frame(const espp::stream_frame::Frame &frame, Transport 
       config_.drive.stop("STOP");
     if (config_.wheels.stop)
       config_.wheels.stop();
-    reply_bool(c.stop(), "a drive did not confirm the halt (see the device log)");
+    {
+      const bool ok = c.stop();
+      if (config_.on_stop)
+        config_.on_stop(); // the chair build: the seat too
+      reply_bool(ok, "a drive did not confirm the halt (see the device log)");
+    }
     break;
   case Msg::EngageBrakes:
     if (config_.drive.off)

@@ -1,0 +1,614 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chair console · Base + Seat</title>
+<meta name="description" content="One page for the whole chair: the base-linkage console (module 8) and the STEM seat console (module 7) side by side, one USB link per board (or one link for a combined board), and one STOP that stops both.">
+<style>
+:root{--bg:#e6e9ee;--panel:rgba(255,255,255,.92);--panel-border:rgba(40,48,62,.14);--ink:#1d222b;--ink-2:#4d5563;--ink-3:#7d8593;--accent:#d8792a;--blue:#2f6fb5;--ok:#2f8f57;--bad:#c0392b;--warn:#b7791f}
+@media (prefers-color-scheme: dark){:root{--bg:#1a1d23;--panel:rgba(30,33,40,.94);--panel-border:rgba(220,226,236,.14);--ink:#e8ebf0;--ink-2:#aeb5c0;--ink-3:#7b8290;--accent:#e5893a;--blue:#6f9ad8;--ok:#5cc184;--bad:#ef6b5e;--warn:#e0a84a}}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;flex-direction:column}
+#bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 10px;background:var(--panel);border-bottom:1px solid var(--panel-border)}
+#bar h1{margin:0 6px 0 0;font-size:14px;font-weight:600;white-space:nowrap}
+button{font:inherit;font-size:12px;padding:4px 10px;border-radius:4px;border:1px solid var(--panel-border);background:transparent;color:var(--ink);cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+#stopAll{margin-left:auto;font-size:15px;font-weight:700;padding:6px 26px;background:var(--bad);color:#fff;border:none;border-radius:6px;letter-spacing:.04em}
+#stopAll:disabled{opacity:.45}
+.pill{font-size:11px;padding:2px 9px;border-radius:10px;background:rgba(127,127,127,.18);color:var(--ink-2);font-weight:600;white-space:nowrap}
+.pill.ok{background:rgba(47,143,87,.16);color:var(--ok)}.pill.err{background:rgba(192,57,43,.16);color:var(--bad)}.pill.busy{background:rgba(183,121,31,.16);color:var(--warn)}
+#tabs{display:flex;gap:4px}
+#sub{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:3px 10px;font-size:11px;color:var(--ink-3);background:var(--panel);border-bottom:1px solid var(--panel-border)}
+#sub b{color:var(--ink-2);font-weight:600}
+#sub .err{color:var(--bad)}#sub .ok{color:var(--ok)}
+#frames{flex:1;display:flex;min-height:0}
+#frames iframe{border:0;flex:1;min-width:0;height:100%;background:var(--bg)}
+#frames iframe[hidden]{display:none}
+#frames.split iframe + iframe{border-left:2px solid var(--panel-border)}
+#frames.chairview iframe{display:none}
+button.danger{background:var(--bad);border-color:var(--bad);color:#fff}
+button.armed{background:var(--warn);border-color:var(--warn);color:#fff}
+input[type=number]{width:64px;font:inherit;font-size:12px;padding:2px 4px;border:1px solid var(--panel-border);border-radius:4px;background:transparent;color:var(--ink)}
+select{font:inherit;font-size:12px;padding:2px 4px;border:1px solid var(--panel-border);border-radius:4px;background:var(--panel);color:var(--ink)}
+/* ---- the Chair panel: everything needed to move the chair, on one screen ---- */
+#panel{flex:1;min-height:0;overflow:auto;padding:10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:10px;align-content:start}
+#panel[hidden]{display:none}
+.card{background:var(--panel);border:1px solid var(--panel-border);border-radius:6px;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+.card h2{margin:0;font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px}
+.card h2 .pill{margin-left:auto}
+.card h3{margin:4px 0 0;font-size:11px;font-weight:600;color:var(--ink-3);text-transform:uppercase;letter-spacing:.05em}
+.r{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.r .lbl{min-width:44px;color:var(--ink-2);font-size:12px}
+.note{font-size:11px;color:var(--ink-3)}
+.big{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+.read{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+.read div{background:rgba(127,127,127,.08);border-radius:4px;padding:4px 6px}
+.read .k{font-size:11px;color:var(--ink-3)}
+.msgline{font-size:11px;color:var(--warn);min-height:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pad{position:relative;width:190px;height:190px;border-radius:50%;border:2px solid var(--panel-border);touch-action:none;user-select:none;flex:0 0 auto}
+#pad.off{opacity:.4}
+#pad .x{position:absolute;left:50%;top:0;bottom:0;border-left:1px solid var(--panel-border)}#pad .y{position:absolute;top:50%;left:0;right:0;border-top:1px solid var(--panel-border)}
+#knob{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;background:var(--accent);left:50%;top:50%}
+#twist{width:190px}
+.drivebox{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+/* seat pad: M3 in the operable range (no linkage drawn), drag the target, release to move */
+#seatPad{width:230px;height:300px;flex:0 0 auto;touch-action:none;user-select:none;border-radius:6px;background:rgba(127,127,127,.06);border:1px solid var(--panel-border)}
+#seatPad.off{opacity:.45}
+#seatPad .region{fill:var(--ok);fill-opacity:.10;stroke:var(--ok);stroke-width:1.5;vector-effect:non-scaling-stroke}
+#seatPad .grid{stroke:var(--panel-border);stroke-width:1;vector-effect:non-scaling-stroke}
+#seatPad .now{fill:var(--ink)}
+#seatPad .tgt{fill:none;stroke:var(--accent);stroke-width:2.5;vector-effect:non-scaling-stroke;cursor:grab}
+#seatPad .tgt.bad{stroke:var(--bad)}
+#seatPad .lbl{font-size:13px;fill:var(--ink-3)}
+#seatPad .ref{fill:none;stroke:var(--ink-3);stroke-width:1;stroke-dasharray:5 4;vector-effect:non-scaling-stroke;opacity:.8}
+#seatPad .home{fill:none;stroke:var(--ink-3);stroke-width:1.5;vector-effect:non-scaling-stroke}
+.seatbox{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.seatbox .side{display:flex;flex-direction:column;gap:6px;min-width:170px}
+#swSlider{width:100%;accent-color:var(--accent)}
+.swscale{display:flex;justify-content:space-between;font-size:11px;color:var(--ink-3)}
+</style></head>
+<body>
+<header id="bar">
+  <h1>Chair · Base + Seat</h1>
+  <span id="pillBase" class="pill">Base: not connected</span>
+  <span id="pillSeat" class="pill">Seat: not connected</span>
+  <button id="connUsb" class="primary" title="Add a board over WebUSB. Two boards today (base, STEM); one board once they are combined.">Connect board (WebUSB)</button>
+  <button id="connSerial" title="Add a board over Web Serial">Connect board (Web Serial)</button>
+  <button id="disconnect" disabled>Disconnect all</button>
+  <span id="tabs">
+    <button data-view="chair" aria-pressed="false" title="Everything needed to move the chair, on one screen">Chair</button>
+    <button data-view="base" aria-pressed="false" title="Base console only">Base</button>
+    <button data-view="seat" aria-pressed="false">Seat</button>
+    <button data-view="split" aria-pressed="true">Side by side</button>
+  </span>
+  <button id="stopAll" disabled title="STOP the base AND the seat (Esc or Space, from anywhere on the page)">STOP ALL</button>
+</header>
+<div id="sub"><span id="boards">No board connected. Each board is asked which modules it runs (base = 8, seat = 7) and its traffic goes to that console.</span><span id="msg"></span></div>
+<section id="panel" hidden>
+  <div class="card" id="cSys">
+    <h2>Chair</h2>
+    <h3>Brakes</h3>
+    <div class="r"><span class="lbl">Base</span><span class="pill" id="bBrk">–</span><button id="bBrkBtn" disabled>–</button></div>
+    <div class="r"><span class="lbl">Seat</span><span class="pill" id="sBrk">–</span><button id="sBrkBtn" disabled>–</button></div>
+    <div class="r"><button id="relBoth" class="primary" disabled title="Release the base and the seat brakes: every drive switches on and holds where it is (click again to confirm)">Release both</button><button id="engBoth" class="danger" disabled title="Stop and engage the brakes on the base and the seat">Engage both</button><button id="resetFaults" disabled title="Clear drive faults on the base and the seat">Reset faults</button></div>
+    <h3>Torque limit (motor)</h3>
+    <div class="r"><span class="lbl">Base</span><input type="number" id="bTq" step="0.05" min="0"><span class="note">Nm</span><button id="bTqBtn" disabled>Apply</button><span class="note" id="bTqNote">–</span></div>
+    <div class="r"><span class="lbl">Seat</span><input type="number" id="sTq" step="0.05" min="0"><span class="note">Nm</span><button id="sTqBtn" disabled>Apply</button><span class="note" id="sTqNote">–</span></div>
+    <h3>Last warning</h3>
+    <div class="msgline" id="bWarn" title=""></div>
+    <div class="msgline" id="sWarn" title=""></div>
+    <div class="r note" id="canNote"></div>
+  </div>
+  <div class="card" id="cBase">
+    <h2>Base <span class="pill" id="bPose">–</span></h2>
+    <h3>Pose (moves all six linkages)</h3>
+    <div class="r"><button data-bpose="home">Home</button><button data-bpose="holonomic">Holonomic</button><button data-bpose="forward">Forward mode</button></div>
+    <div class="r note" id="bPoseNote"></div>
+    <h3>Drive</h3>
+    <div class="r"><button data-bmode="1">Holonomic</button><button data-bmode="2">Forward</button><button data-bmode="0">Off</button>
+      <select id="bScale" title="Stick scale (of the firmware caps)"><option value="0.25">25 %</option><option value="0.5" selected>50 %</option><option value="1">100 %</option></select></div>
+    <div class="r note" id="bDrive">–</div>
+    <div class="drivebox">
+      <div id="pad" class="off" title="Hold and drag to drive (hold-to-run); release stops"><div class="x"></div><div class="y"></div><div id="knob"></div></div>
+      <div class="r" style="flex-direction:column;align-items:flex-start"><span class="note">turn (hold)</span><input type="range" id="twist" min="-1" max="1" step="0.05" value="0" disabled><span class="note" id="bVel"></span></div>
+    </div>
+  </div>
+  <div class="card" id="cSeat">
+    <h2>Seat <span class="pill" id="sMove">–</span></h2>
+    <div class="read"><div><div class="k">x (fwd) mm</div><div class="big" id="sX">–</div></div><div><div class="k">y (up) mm</div><div class="big" id="sY">–</div></div><div><div class="k">tilt °</div><div class="big" id="sT">–</div></div></div>
+    <h3>Position (M3, mm from the CAD home)</h3>
+    <div class="seatbox">
+      <svg id="seatPad" class="off" title="Drag the ring to aim the seat; it moves when you let go">
+        <g id="spG"><polygon class="region" id="spRegion" points=""></polygon><g id="spGrid"></g><g id="spRef"></g>
+          <circle class="now" id="spNow" r="5" visibility="hidden"></circle><circle class="tgt" id="spTgt" r="9" visibility="hidden"></circle></g>
+      </svg>
+      <div class="side">
+        <div class="r"><button data-spre="home">Home</button><button data-spre="up">Up</button></div>
+        <div class="r"><button data-spre="rear">Rear</button><button data-spre="forward">Forward</button></div>
+        <div class="r"><button data-spre="down">Down</button></div>
+        <div class="r"><span class="note">x</span><input type="number" id="sGx" step="5" value="0"><span class="note">y</span><input type="number" id="sGy" step="5" value="0"></div>
+        <div class="r"><button id="sGo">Go</button><span class="note" id="spNote"></span></div>
+        <div class="r"><span class="note">tilt</span><input type="number" id="sGt" step="1" value="0"><button id="sTilt">Apply</button></div>
+        <div class="note">Dot = seat now, ring = target: drag the ring, it moves when you let go.</div>
+      </div>
+    </div>
+    <h3>Swivel <span id="swText" style="text-transform:none;letter-spacing:0;font-weight:400"></span></h3>
+    <div class="read"><div><div class="k">seat °</div><div class="big" id="swNow">–</div></div><div><div class="k">target °</div><div class="big" id="swTgt">–</div></div><div><div class="k">state</div><div class="big" id="swSt" style="font-size:14px">–</div></div></div>
+    <input type="range" id="swSlider" min="-90" max="90" step="1" value="0" disabled title="Drag to a seat angle; it turns when you let go">
+    <div class="swscale"><span>right −90°</span><span>front 0°</span><span>left +90°</span></div>
+    <div class="r"><button data-swj="-10">−10°</button><button data-swj="-2">−2°</button><button data-swto="0">Front</button><button data-swj="2">+2°</button><button data-swj="10">+10°</button>
+      <input type="number" id="swAng" step="5" value="0"><button id="swGo">Go</button></div>
+    <div class="r note">+ = seat turns left. Swivel setup (protocol, direction, zero) is in the Seat console.</div>
+  </div>
+</section>
+<main id="frames" class="split">
+  <iframe id="fBase" title="Base linkage console"></iframe>
+  <iframe id="fSeat" title="STEM seat console"></iframe>
+</main>
+<script>
+"use strict";
+// ======================================================================================
+// The chair console: one page for both consoles. Each console is loaded unchanged in an
+// iframe with ?hosted; it then has no Connect buttons and talks through this page
+// (postMessage). This page owns every USB link, asks each board which dispatcher modules
+// it runs (discovery, module 0xFF), and routes: module 8 -> base console, module 7 -> seat
+// console. Works with two boards today and with one combined board later, unchanged.
+// STOP ALL (or STOP / Esc in either console) sends STOP to every module that is connected.
+// It is a software stop on top of each board's own watchdogs; the power switch is the e-stop.
+// ======================================================================================
+const $ = (id) => document.getElementById(id);
+const qs = new URLSearchParams(location.search);
+const BASE_URL = qs.get("base") || "base_console.html";
+const SEAT_URL = qs.get("seat") || "../../STEM_V3/web/stem_console.html";
+const MOD_SEAT = 7, MOD_BASE = 8;
+const APPS = {
+  [MOD_BASE]: { name: "Base", frame: $("fBase"), url: BASE_URL, pill: $("pillBase"), ready: false, stopType: 0x12 },
+  [MOD_SEAT]: { name: "Seat", frame: $("fSeat"), url: SEAT_URL, pill: $("pillSeat"), ready: false, stopType: 0x15 },
+};
+
+// ---- espp stream_frame (same as both consoles) ----
+const DEFAULT_VID = 0x1209, VENDOR_CLASS = 0xFF;
+const MAGIC0 = 0x54, MAGIC1 = 0x4F, HEADER_SIZE = 9, CRC_SIZE = 4, CORRELATION_SIZE = 2;
+const MAX_PAYLOAD = 4096, MAX_FRAME = HEADER_SIZE + CORRELATION_SIZE + MAX_PAYLOAD + CRC_SIZE;
+const FLAGS_REQUEST = (1 << 4), FLAGS_REPLY_BIT = 0x01, FLAG_CORRELATION = 0x02;
+const MODULE_DISCOVERY = 0xFF, T_LIST_MODULES = 0x00, DISCOVERY_TIMEOUT_MS = 1000;
+const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = (c & 1) ? ((c >>> 1) ^ 0xEDB88320) : (c >>> 1); t[i] = c >>> 0; } return t; })();
+function crc32(b) { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC_TABLE[(c ^ b[i]) & 0xFF] ^ (c >>> 8); return (~c) >>> 0; }
+function buildFrame(type, payload, module) {
+  payload = payload || new Uint8Array(0);
+  const f = new Uint8Array(HEADER_SIZE + payload.length + CRC_SIZE), v = new DataView(f.buffer);
+  v.setUint16(0, 0x4F54, true); f[2] = FLAGS_REQUEST | ((type & 0x80) ? FLAGS_REPLY_BIT : 0); f[3] = module; f[4] = type;
+  v.setUint32(5, payload.length, true); f.set(payload, HEADER_SIZE);
+  v.setUint32(HEADER_SIZE + payload.length, crc32(f.subarray(0, HEADER_SIZE + payload.length)), true);
+  return f;
+}
+class StreamParser {
+  constructor() { this.buf = new Uint8Array(0); }
+  feed(chunk) {
+    const m = new Uint8Array(this.buf.length + chunk.length); m.set(this.buf, 0); m.set(chunk, this.buf.length);
+    const frames = []; let pos = 0;
+    for (;;) {
+      while (pos < m.length && !(m[pos] === MAGIC0 && (pos + 1 >= m.length || m[pos + 1] === MAGIC1))) pos++;
+      if (m.length - pos < 3) break;
+      const flags = m[pos + 2], ext = (flags & FLAG_CORRELATION) ? CORRELATION_SIZE : 0, hs = HEADER_SIZE + ext;
+      if (m.length - pos < hs) break;
+      const v = new DataView(m.buffer, m.byteOffset + pos), len = v.getUint32(5 + ext, true);
+      if (len > MAX_PAYLOAD) { pos++; continue; }
+      const total = hs + len + CRC_SIZE; if (m.length - pos < total) break;
+      if (crc32(m.subarray(pos, pos + hs + len)) !== v.getUint32(hs + len, true)) { pos++; continue; }
+      frames.push({ module: m[pos + 3], type: m[pos + 4], reply: (flags & FLAGS_REPLY_BIT) !== 0, payload: m.slice(pos + hs, pos + hs + len) });
+      pos += total;
+    }
+    this.buf = m.slice(pos); return frames;
+  }
+}
+function parseDiscovery(p) {
+  let i = 0; const need = (n) => { if (i + n > p.length) throw new Error("truncated discovery payload"); };
+  const u8 = () => { need(1); return p[i++]; };
+  const str = () => { const n = u8(); need(n); const s = new TextDecoder().decode(p.subarray(i, i + n)); i += n; return s; };
+  const version = u8(); u8(); const device = str(), fw = str(), count = u8(), modules = [];
+  // version 2 (espp dispatcher): each record also ends with [protocol str][protocol_version u16 LE]
+  for (let k = 0; k < count; k++) {
+    const m = { id: u8(), name: str(), app: str(), desc: str() };
+    if (version >= 2) { m.protocol = str(); need(2); m.protocolVersion = p[i] | (p[i + 1] << 8); i += 2; }
+    modules.push(m);
+  }
+  return { version, device, fw, modules };
+}
+
+// ---- transports (same as both consoles) ----
+class UsbTransport {
+  constructor() { this.device = null; this.iface = null; this.epIn = null; this.epOut = null; this.reading = false; }
+  async open() {
+    this.device = await navigator.usb.requestDevice({ filters: [{ vendorId: DEFAULT_VID }] });
+    await this.device.open();
+    if (this.device.configuration === null) await this.device.selectConfiguration(1);
+    const config = this.device.configuration; if (!config) throw new Error("no active USB configuration");
+    let found = null;
+    for (const itf of config.interfaces) { for (const alt of itf.alternates) {
+      if (alt.interfaceClass !== VENDOR_CLASS) continue;
+      let inEp = null, outEp = null;
+      for (const ep of alt.endpoints) { if (ep.type !== "bulk") continue; if (ep.direction === "in" && !inEp) inEp = ep; else if (ep.direction === "out" && !outEp) outEp = ep; }
+      if (inEp && outEp) { found = { itf: itf.interfaceNumber, alt: alt.alternateSetting, inEp, outEp }; break; }
+    } if (found) break; }
+    if (!found) throw new Error("no vendor-specific (0xFF) interface with a bulk IN+OUT pair");
+    await this.device.claimInterface(found.itf);
+    if (found.alt !== 0) await this.device.selectAlternateInterface(found.itf, found.alt);
+    this.iface = found.itf; this.epIn = found.inEp.endpointNumber; this.epOut = found.outEp.endpointNumber;
+  }
+  describe() { const d = this.device; return (d.productName || "USB device") + " (" + d.vendorId.toString(16).padStart(4, "0") + ":" + d.productId.toString(16).padStart(4, "0") + ", WebUSB)"; }
+  async send(bytes) {
+    let sent = 0;
+    while (sent < bytes.length) {
+      const out = await this.device.transferOut(this.epOut, sent === 0 ? bytes : bytes.subarray(sent));
+      if (out.status !== "ok") throw new Error("OUT transfer status: " + out.status);
+      const n = out.bytesWritten || 0; if (n === 0) throw new Error("OUT transfer made no progress"); sent += n;
+    }
+  }
+  async readLoop(onData) {
+    this.reading = true;
+    while (this.reading && this.device) {
+      let r; try { r = await this.device.transferIn(this.epIn, MAX_FRAME); } catch (e) { if (this.reading) throw e; return; }
+      if (!this.reading) return;
+      if (r.status === "stall") { try { await this.device.clearHalt("in", this.epIn); } catch (_) {} continue; }
+      if (r.data && r.data.byteLength) onData(new Uint8Array(r.data.buffer, r.data.byteOffset, r.data.byteLength));
+    }
+  }
+  async close() { this.reading = false; if (this.device) { if (this.iface !== null) { try { await this.device.releaseInterface(this.iface); } catch (_) {} } try { await this.device.close(); } catch (_) {} } this.device = null; }
+}
+class SerialTransport {
+  constructor() { this.port = null; this.reader = null; this.writer = null; this.reading = false; }
+  async open() { this.port = await navigator.serial.requestPort({ filters: [{ usbVendorId: DEFAULT_VID }] }); await this.port.open({ baudRate: 115200 }); this.writer = this.port.writable.getWriter(); }
+  describe() { return "USB serial (Web Serial)"; }
+  async send(bytes) { await this.writer.write(bytes); }
+  async readLoop(onData) {
+    this.reading = true; this.reader = this.port.readable.getReader();
+    try { while (this.reading) { const { value, done } = await this.reader.read(); if (done) { if (this.reading) throw new Error("serial connection closed"); break; } if (value && value.length) onData(value); } }
+    finally { try { this.reader.releaseLock(); } catch (_) {} this.reader = null; }
+  }
+  async close() {
+    this.reading = false;
+    if (this.reader) { try { await this.reader.cancel(); } catch (_) {} try { this.reader.releaseLock(); } catch (_) {} this.reader = null; }
+    if (this.writer) { try { await this.writer.close(); } catch (_) {} try { this.writer.releaseLock(); } catch (_) {} this.writer = null; }
+    if (this.port) { try { await this.port.close(); } catch (_) {} this.port = null; }
+  }
+}
+
+// ---- boards and routing ----
+const boards = [];             // {t, parser, label, modules: [ids], discovery: resolve|null}
+const route = {};              // module id -> board
+let nextBoard = 1;
+function msg(text, cls) { const m = $("msg"); m.textContent = text || ""; m.className = cls || ""; }
+function render() {
+  for (const [id, app] of Object.entries(APPS)) {
+    const b = route[id];
+    app.pill.textContent = app.name + ": " + (b ? b.label : "not connected");
+    app.pill.className = "pill" + (b ? " ok" : "");
+  }
+  $("boards").innerHTML = boards.length ? boards.map((b) => "<b>" + b.label + "</b> " + b.desc + " · modules " + (b.modules.length ? b.modules.map((m) => m.name + " #" + m.id).join(", ") : "none")).join(" &nbsp;|&nbsp; ") : "No board connected.";
+  const any = boards.length > 0;
+  $("disconnect").disabled = !any; $("stopAll").disabled = !Object.keys(route).length;
+  $("connUsb").disabled = !navigator.usb || boards.length >= 2; $("connSerial").disabled = !navigator.serial || boards.length >= 2;
+}
+function post(app, data) { if (app.ready && app.frame.contentWindow) app.frame.contentWindow.postMessage(Object.assign({ chair: 1 }, data), "*"); }
+function onBoardBytes(b, chunk) {
+  for (const f of b.parser.feed(chunk)) {
+    if (f.module === MODULE_DISCOVERY && f.reply && f.type === T_LIST_MODULES && b.discovery) { const r = b.discovery; b.discovery = null; r(f.payload); }
+  }
+  // the consoles parse their own frames and ignore other modules: forward the raw bytes
+  for (const [id, app] of Object.entries(APPS)) if (route[id] === b) post(app, { kind: "rx", bytes: chunk });
+}
+function discover(b) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => { b.discovery = null; resolve(null); }, DISCOVERY_TIMEOUT_MS);
+    b.discovery = (p) => { clearTimeout(timer); resolve(p); };
+    b.t.send(buildFrame(T_LIST_MODULES, null, MODULE_DISCOVERY)).catch(() => { clearTimeout(timer); b.discovery = null; resolve(null); });
+  });
+}
+async function addBoard(t) {
+  const b = { t, parser: new StreamParser(), label: "board " + nextBoard++, desc: "", modules: [], discovery: null };
+  boards.push(b); render();
+  t.readLoop((chunk) => onBoardBytes(b, chunk)).catch((e) => { msg(b.label + ": " + (e.message || e), "err"); dropBoard(b); });
+  const payload = await discover(b);
+  if (!payload) { msg(b.label + " did not answer discovery: not a base / STEM board? Disconnected it.", "err"); await dropBoard(b); return; }
+  let info; try { info = parseDiscovery(payload); } catch (e) { msg(b.label + ": bad discovery reply (" + e.message + ")", "err"); await dropBoard(b); return; }
+  b.label = info.device || b.label; b.desc = "(" + (info.fw || "?") + ", " + t.describe() + ")"; b.modules = info.modules;
+  const taken = [];
+  for (const m of info.modules) {
+    if (!APPS[m.id]) continue;
+    if (route[m.id]) { taken.push(APPS[m.id].name + " is already on " + route[m.id].label); continue; }
+    route[m.id] = b; post(APPS[m.id], { kind: "link", up: true });
+  }
+  const mine = Object.keys(route).filter((id) => route[id] === b);
+  if (!mine.length) { msg(b.label + ": " + (taken.length ? taken.join("; ") : "runs neither the base (8) nor the seat (7) module") + ". Disconnected it.", "err"); await dropBoard(b); return; }
+  msg(taken.length ? taken.join("; ") : "", taken.length ? "err" : "ok"); render();
+}
+async function dropBoard(b) {
+  const i = boards.indexOf(b); if (i < 0) return; boards.splice(i, 1);
+  for (const id of Object.keys(route)) if (route[id] === b) { delete route[id]; post(APPS[id], { kind: "link", up: false }); }
+  try { await b.t.close(); } catch (_) {}
+  render();
+}
+async function connect(kind) {
+  let t = null;
+  try { t = kind === "usb" ? new UsbTransport() : new SerialTransport(); await t.open(); }
+  catch (e) { msg("connect failed: " + (e && e.message ? e.message : e), "err"); if (t) { try { await t.close(); } catch (_) {} } return; }
+  if (t instanceof UsbTransport && boards.some((b) => b.t.device === t.device)) { msg("that board is already connected", "err"); return; }
+  await addBoard(t);
+}
+async function disconnectAll() {
+  for (const b of boards.slice()) {
+    for (const id of Object.keys(route)) if (route[id] === b) { try { await b.t.send(buildFrame(0x18, new Uint8Array([0, 200, 0]), Number(id))); } catch (_) {} } // streaming off (same request type in both protocols)
+    await new Promise((r) => setTimeout(r, 60));
+    await dropBoard(b);
+  }
+  msg("");
+}
+
+// ---- STOP ALL: every connected module, plus each console's own STOP (cancels its runs / tours) ----
+function stopAll(fromModule) {
+  for (const [id, app] of Object.entries(APPS)) {
+    const b = route[id]; if (!b) continue;
+    if (Number(id) !== fromModule) post(app, { kind: "stop" });
+    b.t.send(buildFrame(app.stopType, null, Number(id))).catch(() => {}); // direct backstop: STOP is idempotent
+  }
+  msg("STOP ALL sent" + (fromModule ? " (from the " + APPS[fromModule].name + " console)" : ""), "err");
+}
+$("stopAll").addEventListener("click", () => stopAll(0));
+addEventListener("keydown", (e) => { if ((e.key === "Escape" || e.key === " ") && Object.keys(route).length && !(e.target instanceof HTMLInputElement)) { e.preventDefault(); stopAll(0); } });
+
+// ---- messages from the consoles ----
+addEventListener("message", (e) => {
+  const m = e.data; if (!m || m.chair !== 1) return;
+  const app = Object.values(APPS).find((a) => a.frame.contentWindow === e.source); if (!app) return;
+  const id = Number(Object.keys(APPS).find((k) => APPS[k] === app));
+  if (m.kind === "ready") { app.ready = true; if (route[id]) post(app, { kind: "link", up: true }); }
+  else if (m.kind === "tx") { const b = route[id]; if (b && m.bytes) b.t.send(m.bytes).catch((err) => msg(b.label + ": send failed: " + (err.message || err), "err")); }
+  else if (m.kind === "stopAll") stopAll(id);
+  else if (m.kind === "status") { app.status = m.status; app.statusAt = performance.now(); renderPanel(); }
+  else if (m.kind === "geometry" && m.region) { app.region = m.region; app.refBox = m.refBox || null; app.home = m.home || null; seatPadInit(); }
+});
+
+// ======================================================================================
+// The Chair panel: the most-needed controls for both halves on one screen. It does not speak
+// the protocols itself: each console (hosted, hidden) posts a status summary and takes a few
+// commands, so every move still goes through that console's own planning and checks.
+// Risky actions arm on the first click and act on a second click within 5 s (as the consoles).
+// ======================================================================================
+const BASE = APPS[MOD_BASE], SEAT = APPS[MOD_SEAT];
+const stOf = (app) => (app.status && performance.now() - app.statusAt < 3000 && route[app === BASE ? MOD_BASE : MOD_SEAT]) ? app.status : null;
+const cmd = (app, action, args) => post(app, { kind: "cmd", action, args });
+function armed(btn, what) {
+  if (btn._armT) { clearTimeout(btn._armT); btn._armT = null; btn.classList.remove("armed"); btn.textContent = btn._armLabel; return true; }
+  btn._armLabel = btn.textContent; btn.textContent = "Click again to confirm"; btn.classList.add("armed");
+  msg(what + " Click again within 5 s to confirm.", "err");
+  btn._armT = setTimeout(() => { btn._armT = null; btn.classList.remove("armed"); btn.textContent = btn._armLabel; renderPanel(); }, 5000);
+  return false;
+}
+const setTxt = (id, t) => { const e = $(id); if (e.textContent !== t) e.textContent = t; };
+const f1 = (v, d = 0) => (v === null || v === undefined || !isFinite(v)) ? "–" : v.toFixed(d);
+function brakeUi(app, pillId, btnId) {
+  const st = stOf(app), b = $(btnId), p = $(pillId);
+  if (!st) { p.className = "pill"; p.textContent = route[app === BASE ? MOD_BASE : MOD_SEAT] ? "waiting" : "not connected"; if (!b._armT) { b.textContent = "–"; b.className = ""; } b.disabled = true; return null; }
+  p.className = "pill " + (st.fault ? "err" : st.brakes ? "busy" : "ok");
+  p.textContent = st.fault ? "drive fault" : st.brakes ? "brakes on" : "drives on, holding";
+  if (!b._armT) { b.textContent = st.brakes ? "Release" : "Engage"; b.className = st.brakes ? "primary" : "danger"; }
+  b.disabled = !st.live;
+  return st;
+}
+let tqEdited = { b: false, s: false };
+function renderPanel() {
+  if ($("panel").hidden) return;
+  const bs = brakeUi(BASE, "bBrk", "bBrkBtn"), ss = brakeUi(SEAT, "sBrk", "sBrkBtn");
+  const any = bs || ss;
+  $("relBoth").disabled = !any || !((bs && bs.brakes) || (ss && ss.brakes));
+  $("engBoth").disabled = !any;
+  $("resetFaults").disabled = !((bs && bs.fault) || (ss && ss.fault));
+  $("resetFaults").className = $("resetFaults").disabled ? "" : "danger";
+  // torque
+  for (const [st, k, inp, btn, note] of [[bs, "b", "bTq", "bTqBtn", "bTqNote"], [ss, "s", "sTq", "sTqBtn", "sTqNote"]]) {
+    $(btn).disabled = !st || st.torqueNm === null;
+    if (st && st.torqueMaxNm) $(inp).max = st.torqueMaxNm.toFixed(2);
+    if (st && st.torqueNm !== null && !tqEdited[k] && document.activeElement !== $(inp)) $(inp).value = st.torqueNm.toFixed(2);
+    setTxt(note, st && st.torqueNm !== null ? `now ${st.torqueNm.toFixed(2)}, max ${f1(st.torqueMaxNm, 2)}` : st ? "waiting for the motors" : "–");
+  }
+  for (const [st, id, who] of [[bs, "bWarn", "Base: "], [ss, "sWarn", "Seat: "]]) { const t = st && st.warn ? who + st.warn : ""; setTxt(id, t); $(id).title = t; }
+  setTxt("canNote", bs && bs.can ? bs.can : "");
+  // base
+  const bp = $("bPose");
+  if (!bs) { bp.className = "pill"; bp.textContent = "–"; }
+  else { bp.className = "pill " + (bs.running ? "busy" : bs.pose === "other" || bs.pose === "unknown" ? "" : "ok"); bp.textContent = bs.running ? "moving" : bs.pose; }
+  const d = bs && bs.drive, driveOn = !!(d && d.mode);
+  const poseBlock = !bs || !bs.live || bs.brakes || bs.running || driveOn;
+  for (const b of document.querySelectorAll("[data-bpose]")) b.disabled = poseBlock || (bs && bs.pose === b.dataset.bpose);
+  setTxt("bPoseNote", !bs ? "" : bs.brakes ? "Brakes on: release them to move." : driveOn ? "Drive mode is on: Off first to change pose." : bs.running ? "Moving: STOP ALL to stop." : "");
+  for (const b of document.querySelectorAll("[data-bmode]")) {
+    const m = +b.dataset.bmode, why = m === 1 ? d && d.holoWhy : m === 2 ? d && d.fwdWhy : "";
+    b.disabled = !bs || !bs.live || !d || (m === 0 ? !driveOn : bs.brakes || !!why || (d.mode === m && d.state === 1));
+    b.setAttribute("aria-pressed", String(!!d && d.mode === m && (m === 0 ? !driveOn : d.state === 1)));
+    b.title = why ? why : "";
+  }
+  const STATE = ["off", "driving", "stopped"], SRC = ["", "console", "joystick"], MODE = ["off", "holonomic", "forward"];
+  setTxt("bDrive", !d ? (bs ? "no drive in this firmware" : "–")
+    : (d.mode ? `${MODE[d.mode]}: ${STATE[d.state] || "?"}` + (d.source ? ` from the ${SRC[d.source]}` : "") : "drive off") + (d.lastStop ? ` · ${d.lastStop}` : ""));
+  const canPad = !!d && d.mode && d.state === 1 && d.source !== 2;
+  $("pad").classList.toggle("off", !canPad); $("twist").disabled = !canPad;
+  if (!canPad && padHeld) padUp();
+  setTxt("bVel", d && d.state === 1 ? `${d.vx.toFixed(2)} m/s fwd · ${d.vy.toFixed(2)} left · ${d.wz.toFixed(0)} °/s` : "");
+  // seat
+  const sm = $("sMove");
+  if (!ss) { sm.className = "pill"; sm.textContent = "–"; }
+  else { sm.className = "pill " + (ss.moving ? "busy" : ss.measuring ? "busy" : "ok"); sm.textContent = ss.measuring ? "measure mode" : ss.moving ? "moving" : "idle"; }
+  setTxt("sX", f1(ss && ss.x)); setTxt("sY", f1(ss && ss.y)); setTxt("sT", f1(ss && ss.tilt, 1));
+  const seatBlock = !ss || !ss.live || ss.brakes || ss.measuring;
+  for (const b of document.querySelectorAll("[data-spre]")) b.disabled = seatBlock;
+  $("sGo").disabled = $("sTilt").disabled = seatBlock;
+  const sw = ss && ss.swivel, swOk = !!sw && sw.ready && !seatBlock;
+  for (const b of document.querySelectorAll("[data-swj],[data-swto]")) b.disabled = !swOk;
+  $("swGo").disabled = !swOk;
+  setTxt("swNow", f1(sw && sw.seat, 1)); setTxt("swTgt", f1(sw && sw.target, 0));
+  setTxt("swSt", !sw ? "–" : sw.fault ? "FAULT" : sw.moving ? "moving" : sw.ready ? "ready" : "setup");
+  setTxt("swText", sw && !sw.ready ? "· " + sw.text : "");
+  // seat pad
+  $("seatPad").classList.toggle("off", seatBlock);
+  const now = $("spNow");
+  const have = ss && Number.isFinite(ss.x) && Number.isFinite(ss.y);
+  if (have) { now.setAttribute("cx", ss.x); now.setAttribute("cy", -ss.y); now.setAttribute("visibility", "visible"); }
+  else now.setAttribute("visibility", "hidden");
+  // the ring rests on the seat; after a drag it stays on the target until the move ends
+  const typing = ["sGx", "sGy"].includes(document.activeElement && document.activeElement.id);
+  if (have && !spDrag && !typing && !ss.moving && performance.now() - spSentAt > 2500) spSetTarget(ss.x, ss.y);
+  // swivel slider: follows the seat unless it is being dragged
+  const sl = $("swSlider");
+  sl.disabled = !swOk;
+  if (sw) { sl.min = Math.round(sw.min); sl.max = Math.round(sw.max); }
+  if (!swDragging && sw && sw.target !== null && isFinite(sw.target)) sl.value = Math.round(sw.target);
+}
+setInterval(renderPanel, 500); // stale status (link lost) shows within a few seconds
+// brakes
+for (const [app, id, name] of [[BASE, "bBrkBtn", "Base"], [SEAT, "sBrkBtn", "Seat"]]) {
+  $(id).addEventListener("click", () => {
+    const st = stOf(app); if (!st) return;
+    if (!st.brakes) { cmd(app, "engage"); return; }
+    if (armed($(id), "Release the " + name.toLowerCase() + " brakes: its drives switch on and hold where they are.")) cmd(app, "release");
+  });
+}
+$("relBoth").addEventListener("click", () => {
+  if (!armed($("relBoth"), "Release the base AND seat brakes: every drive switches on and holds where it is.")) return;
+  for (const app of [BASE, SEAT]) { const st = stOf(app); if (st && st.brakes) cmd(app, "release"); }
+});
+$("engBoth").addEventListener("click", () => { for (const app of [BASE, SEAT]) if (stOf(app)) cmd(app, "engage"); });
+$("resetFaults").addEventListener("click", () => { for (const app of [BASE, SEAT]) { const st = stOf(app); if (st && st.fault) cmd(app, "resetFault"); } });
+for (const [app, k, inp, btn] of [[BASE, "b", "bTq", "bTqBtn"], [SEAT, "s", "sTq", "sTqBtn"]]) {
+  $(inp).addEventListener("input", () => { tqEdited[k] = true; });
+  const apply = () => { const v = +$(inp).value; if (!(v > 0)) { msg("torque limit must be above 0 Nm", "err"); return; } tqEdited[k] = false; cmd(app, "torque", { nm: v }); };
+  $(btn).addEventListener("click", apply);
+  $(inp).addEventListener("keydown", (e) => { if (e.key === "Enter") apply(); });
+}
+// base
+for (const b of document.querySelectorAll("[data-bpose]")) b.addEventListener("click", () => cmd(BASE, "pose", { name: b.dataset.bpose }));
+for (const b of document.querySelectorAll("[data-bmode]")) b.addEventListener("click", () => cmd(BASE, "driveMode", { mode: +b.dataset.bmode }));
+let padHeld = false, padX = 0, padY = 0, padTimer = null;
+function padSend() { cmd(BASE, "pad", { held: padHeld || +$("twist").value !== 0, x: padX, y: padY, tw: +$("twist").value, scale: +$("bScale").value }); }
+function padMove(e) {
+  const r = $("pad").getBoundingClientRect();
+  let x = (e.clientX - r.left) / r.width * 2 - 1, y = 1 - (e.clientY - r.top) / r.height * 2;
+  const h = Math.hypot(x, y); if (h > 1) { x /= h; y /= h; }
+  padX = x; padY = y; $("knob").style.left = `${50 + 50 * x}%`; $("knob").style.top = `${50 - 50 * y}%`;
+}
+function padUp() {
+  padHeld = false; padX = padY = 0; $("knob").style.left = $("knob").style.top = "50%"; $("twist").value = 0;
+  if (padTimer) { clearInterval(padTimer); padTimer = null; }
+  cmd(BASE, "pad", { held: false });
+}
+function padStart() { if (!padTimer) padTimer = setInterval(padSend, 100); padSend(); }
+$("pad").addEventListener("pointerdown", (e) => { if ($("pad").classList.contains("off")) return; e.preventDefault(); $("pad").setPointerCapture(e.pointerId); padHeld = true; padMove(e); padStart(); });
+$("pad").addEventListener("pointermove", (e) => { if (padHeld) padMove(e); });
+for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) $("pad").addEventListener(ev, () => { if (padHeld) padUp(); });
+$("twist").addEventListener("input", () => padStart());
+for (const ev of ["pointerup", "pointercancel", "change"]) $("twist").addEventListener(ev, () => { $("twist").value = 0; if (!padHeld) padUp(); });
+addEventListener("blur", () => { if (padTimer) padUp(); });
+// seat
+for (const b of document.querySelectorAll("[data-spre]")) b.addEventListener("click", () => cmd(SEAT, "preset", { name: b.dataset.spre }));
+$("sGo").addEventListener("click", () => { spSentAt = performance.now(); if (spSetTarget(+$("sGx").value || 0, +$("sGy").value || 0)) cmd(SEAT, "move", { x: spTarget[0], y: spTarget[1] }); else msg("seat target outside the operable range: not sent", "err"); });
+$("sTilt").addEventListener("click", () => cmd(SEAT, "tilt", { deg: +$("sGt").value || 0 }));
+for (const b of document.querySelectorAll("[data-swj]")) b.addEventListener("click", () => cmd(SEAT, "swivelJog", { deg: +b.dataset.swj }));
+for (const b of document.querySelectorAll("[data-swto]")) b.addEventListener("click", () => cmd(SEAT, "swivelTo", { deg: +b.dataset.swto }));
+$("swGo").addEventListener("click", () => cmd(SEAT, "swivelTo", { deg: +$("swAng").value || 0 }));
+for (const [inp, btn] of [["sGx", "sGo"], ["sGy", "sGo"], ["sGt", "sTilt"], ["swAng", "swGo"]]) $(inp).addEventListener("keydown", (e) => { if (e.key === "Enter") $(btn).click(); });
+
+// ---- seat pad: the operable range (from the seat console), M3 now, the target ring ----
+var spTarget = null, spDrag = false, swDragging = false, spSentAt = -1e9;
+const insidePoly = (pt, poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a[1] > pt[1]) !== (b[1] > pt[1]) && pt[0] < (b[0] - a[0]) * (pt[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+function seatPadInit() {
+  const reg = SEAT.region; if (!reg) return;
+  const xs = reg.map((p) => p[0]), ys = reg.map((p) => p[1]), m = 20;
+  const x0 = Math.min(...xs) - m, x1 = Math.max(...xs) + m, y0 = Math.min(...ys) - m, y1 = Math.max(...ys) + m;
+  const svg = $("seatPad");
+  svg.setAttribute("viewBox", `${x0} ${-y1} ${x1 - x0} ${y1 - y0}`); // SVG y = -y (up is up)
+  svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+  $("spRegion").setAttribute("points", reg.map((p) => p[0] + "," + (-p[1])).join(" "));
+  const g = [];
+  for (let x = Math.ceil(x0 / 50) * 50; x <= x1; x += 50) g.push(`<line class="grid" x1="${x}" y1="${-y1}" x2="${x}" y2="${-y0}" ${x === 0 ? 'style="stroke:var(--ink-3)"' : ""}/>`);
+  for (let y = Math.ceil(y0 / 50) * 50; y <= y1; y += 50) g.push(`<line class="grid" x1="${x0}" y1="${-y}" x2="${x1}" y2="${-y}" ${y === 0 ? 'style="stroke:var(--ink-3)"' : ""}/>`);
+  $("spGrid").innerHTML = g.join("");
+  // the reference box (the old seat window, home +/-100 mm, +152 mm) and HOME, both from the seat console
+  const r = [], b = SEAT.refBox, h = SEAT.home;
+  if (b) r.push(`<rect class="ref" x="${b[0]}" y="${-b[3]}" width="${b[2] - b[0]}" height="${b[3] - b[1]}"><title>reference box: home ±100 mm, +152 mm</title></rect>`);
+  if (h) r.push(`<path class="home" d="M${h[0] - 7} ${-h[1]}h14M${h[0]} ${-h[1] - 7}v14"><title>seat HOME</title></path>`);
+  $("spRef").innerHTML = r.join("");
+}
+function spSetTarget(x, y) {
+  spTarget = [Math.round(x), Math.round(y)];
+  const t = $("spTgt"); t.setAttribute("cx", spTarget[0]); t.setAttribute("cy", -spTarget[1]); t.setAttribute("visibility", "visible");
+  const ok = !SEAT.region || insidePoly(spTarget, SEAT.region);
+  t.classList.toggle("bad", !ok);
+  $("sGx").value = spTarget[0]; $("sGy").value = spTarget[1];
+  setTxt("spNote", ok ? `${spTarget[0]}, ${spTarget[1]} mm` : "outside the operable range");
+  return ok;
+}
+function spPoint(e) {
+  const svg = $("seatPad"), p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY;
+  const q = p.matrixTransform(svg.getScreenCTM().inverse()); return [q.x, -q.y];
+}
+$("seatPad").addEventListener("pointerdown", (e) => {
+  if ($("seatPad").classList.contains("off")) return;
+  e.preventDefault(); $("seatPad").setPointerCapture(e.pointerId); spDrag = true; spSetTarget(...spPoint(e));
+});
+$("seatPad").addEventListener("pointermove", (e) => { if (spDrag) spSetTarget(...spPoint(e)); });
+for (const ev of ["pointerup", "pointercancel"]) $("seatPad").addEventListener(ev, () => {
+  if (!spDrag) return; spDrag = false;
+  spSentAt = performance.now();
+  if (spTarget && (!SEAT.region || insidePoly(spTarget, SEAT.region))) cmd(SEAT, "move", { x: spTarget[0], y: spTarget[1] });
+  else msg("seat target outside the operable range: not sent", "err");
+});
+for (const id of ["sGx", "sGy"]) $(id).addEventListener("change", () => (spSentAt = performance.now() + 10000, spSetTarget(+$("sGx").value || 0, +$("sGy").value || 0)));
+// swivel slider: turns when released
+$("swSlider").addEventListener("input", () => { swDragging = true; $("swAng").value = $("swSlider").value; });
+$("swSlider").addEventListener("change", () => { swDragging = false; cmd(SEAT, "swivelTo", { deg: +$("swSlider").value }); });
+
+// ---- views ----
+function setView(v) {
+  for (const btn of document.querySelectorAll("#tabs button")) btn.setAttribute("aria-pressed", String(btn.dataset.view === v));
+  // the consoles keep running in the Chair view (they own the protocols): only hidden
+  $("panel").hidden = v !== "chair"; $("frames").style.display = v === "chair" ? "none" : "";
+  $("fBase").hidden = v === "seat"; $("fSeat").hidden = v === "base"; $("frames").className = v === "split" ? "split" : "";
+  try { localStorage.setItem("chairView", v); } catch (_) {}
+  renderPanel();
+}
+for (const btn of document.querySelectorAll("#tabs button")) btn.addEventListener("click", () => setView(btn.dataset.view));
+$("connUsb").addEventListener("click", () => connect("usb"));
+$("connSerial").addEventListener("click", () => connect("serial"));
+$("disconnect").addEventListener("click", disconnectAll);
+if (navigator.usb && navigator.usb.addEventListener)
+  navigator.usb.addEventListener("disconnect", (e) => { const b = boards.find((x) => x.t.device === e.device); if (b) { msg(b.label + " unplugged", "err"); dropBoard(b); } });
+if (!navigator.usb && !navigator.serial) msg("This browser has neither WebUSB nor Web Serial: use Chrome or Edge.", "err");
+
+// side by side needs a wide screen (each console is laid out for a full window): default to it only there
+let view = "chair"; try { view = localStorage.getItem("chairView") || view; } catch (_) {}
+setView(view);
+for (const app of Object.values(APPS)) app.frame.src = app.url + (app.url.includes("?") ? "&" : "?") + "hosted";
+render();
+
+// test hook for headless checks: a fake board answering discovery with the given modules
+window.__chair = {
+  route: () => Object.fromEntries(Object.entries(route).map(([k, b]) => [k, b.label])),
+  ready: () => Object.fromEntries(Object.entries(APPS).map(([k, a]) => [k, a.ready])),
+  fakeBoard: (name, modules) => {
+    const sent = []; let onData = null, done = null;
+    const t = { describe: () => "fake", send: async (bytes) => { sent.push(Array.from(bytes)); const f = new StreamParser().feed(bytes)[0];
+        if (f && f.module === MODULE_DISCOVERY) setTimeout(() => onData && onData(window.__chair.discoveryReply(name, modules)), 5); },
+      readLoop: (cb) => { onData = cb; return new Promise((r) => { done = r; }); }, close: async () => { onData = null; if (done) done(); } };
+    addBoard(t);
+    return { sent, inject: (bytes) => onData && onData(new Uint8Array(bytes)) };
+  },
+  discoveryReply: (name, modules) => {
+    const enc = new TextEncoder(), parts = [2, 0], s = (x) => { const b = enc.encode(x); parts.push(b.length, ...b); };
+    s(name); s("test"); parts.push(modules.length); for (const id of modules) { parts.push(id); s("m" + id); s("app"); s("d"); s("proto"); parts.push(1, 0); }
+    const p = new Uint8Array(parts), f = buildFrame(T_LIST_MODULES, p, MODULE_DISCOVERY); f[2] |= FLAGS_REPLY_BIT;
+    new DataView(f.buffer).setUint32(HEADER_SIZE + p.length, crc32(f.subarray(0, HEADER_SIZE + p.length)), true); return f;
+  },
+  buildFrame, stopAll,
+};
+</script>
+</body></html>

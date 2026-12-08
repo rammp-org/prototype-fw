@@ -24,4 +24,11 @@ menu "STEM_V3 Configuration"
             single-actuator test stand: a torque-limited move is how the
             mechanical limits are found without breaking a linkage.
 
+    config STEM_VELOCITY_STREAMING
+        bool "Build the optional velocity streaming for pose moves (off by default)"
+        default n
+        help
+            As SEAT_VELOCITY_STREAMING in base_linkage: built, it still stays off until the
+            CLI's `heartbeat_test` passes and `stream_mode 1` turns it on (until reboot).
+
 endmenu

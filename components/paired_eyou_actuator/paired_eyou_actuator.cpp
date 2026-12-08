@@ -163,6 +163,18 @@ bool PairedEyouActuator::stream_setpoint(float position_degrees, float velocity_
   return primary_ok && secondary_ok;
 }
 
+bool PairedEyouActuator::enter_velocity_mode(float ramp_degrees_per_second_squared) {
+  const bool primary_ok = primary_.enter_velocity_mode(ramp_degrees_per_second_squared);
+  const bool secondary_ok = secondary_.enter_velocity_mode(ramp_degrees_per_second_squared);
+  return primary_ok && secondary_ok;
+}
+
+bool PairedEyouActuator::stream_velocity(float velocity_degrees_per_second) {
+  const bool primary_ok = primary_.set_target_velocity(velocity_degrees_per_second);
+  const bool secondary_ok = secondary_.set_target_velocity(-velocity_degrees_per_second);
+  return primary_ok && secondary_ok;
+}
+
 bool PairedEyouActuator::hold_position() {
   const bool primary_ok = primary_.hold_position();
   const bool secondary_ok = secondary_.hold_position();

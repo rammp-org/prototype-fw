@@ -710,7 +710,17 @@ $('goAll').addEventListener('click', () => goTo(['FL', 'FR', 'RL', 'RR', 'L', 'R
 $('reset').addEventListener('click', () => setTargets({corner: {FL: 0, FR: 0, RL: 0, RR: 0}, mid: {L: [0, 0], R: [0, 0]}}));
 $('targetToLive').addEventListener('click', () => setTargets(shownPose()));
 
+// Risky actions: the first click arms the button for 5 s (amber, "Click again to confirm"),
+// the second click does it. The same rule in the seat console and the chair panel.
+function armed(btn, what) {
+  if (btn._armT) { clearTimeout(btn._armT); btn._armT = null; btn.classList.remove('armed'); btn.textContent = btn._armLabel; return true; }
+  btn._armLabel = btn.textContent; btn.textContent = 'Click again to confirm'; btn.classList.add('armed');
+  logLine('warn', what + ' Click again within 5 s to confirm.');
+  btn._armT = setTimeout(() => { btn._armT = null; btn.classList.remove('armed'); btn.textContent = btn._armLabel; }, 5000);
+  return false;
+}
 function logLine(cls, text) {
+  if (window.__chairHosted && (cls === 'warn' || cls === 'err')) { hostLastWarn = text; hostStatus(true); }
   const line = document.createElement('div');
   line.innerHTML = `<span class="t">${new Date().toLocaleTimeString()} </span>`;
   const b = document.createElement('span'); b.className = cls; b.textContent = text; line.appendChild(b);
@@ -884,6 +894,19 @@ class SerialTransport {
     if (this.writer) { try { await this.writer.close(); } catch (_) {} try { this.writer.releaseLock(); } catch (_) {} this.writer = null; }
     if (this.port) { try { await this.port.close(); } catch (_) {} this.port = null; }
   }
+}
+
+// ---- hosted in the chair console (chair_console.html, this folder): the parent page owns the USB link(s) ----
+// Opened as base_console.html?hosted, this page has no Connect buttons: the parent forwards the
+// device's bytes here and sends this page's frames to the board that hosts module 8.
+const HOSTED = new URLSearchParams(location.search).has('hosted') && window.parent !== window;
+class HostTransport {
+  constructor() { this.onData = null; this.done = null; }
+  async open() {}
+  describe() { return 'the chair console\'s link'; }
+  async send(bytes) { window.parent.postMessage({chair: 1, kind: 'tx', module: MODULE, bytes}, '*'); }
+  readLoop(onData) { this.onData = onData; return new Promise((resolve) => { this.done = resolve; }); }
+  async close() { this.onData = null; if (this.done) this.done(); this.done = null; }
 }
 
 function send(type, payload) {
@@ -1142,8 +1165,8 @@ function runTick() {  // watches a Go until every linkage has arrived
   logLine('ok', 'target reached'); update();
 }
 function jog(node, deg) { logLine('tx', `jog ${node} by ${deg}° raw`); send(T.JOG, pack(['u8', node], ['f32', deg])); }
-function stopAll() { cancelRun('STOP'); if (typeof holdStop === 'function') holdStop(); if (typeof padRelease === 'function') padRelease(); if (!transport) return; logLine('tx', 'STOP'); send(T.STOP); }
-$('stopBtn').addEventListener('click', stopAll);
+function stopAll(fromHost) { if (HOSTED && !fromHost) window.parent.postMessage({chair: 1, kind: 'stopAll', module: MODULE}, '*'); cancelRun('STOP'); if (typeof holdStop === 'function') holdStop(); if (typeof padRelease === 'function') padRelease(); if (!transport) return; logLine('tx', 'STOP'); send(T.STOP); }
+$('stopBtn').addEventListener('click', () => stopAll());
 addEventListener('keydown', (e) => { if ((e.key === 'Escape' || e.key === ' ') && transport && !(e.target instanceof HTMLInputElement && e.target.type === 'number')) { e.preventDefault(); stopAll(); } });
 // move speed (deg/s at the output) for every following move; the firmware caps it
 let speedEdited = false;
@@ -1489,21 +1512,20 @@ $('torqueBtn').addEventListener('click', () => {
 });
 // brakes: one toggle, as on the STEM console. Engaging is the safe direction (one click);
 // releasing switches every drive on, so it takes a second click within 5 s.
-let brakesEngaged = true, releaseArmed = false;
+let brakesEngaged = true;
 function renderBrakes(s) {
   brakesEngaged = !s || !!(s.flags & 0x10);
   const b = $('brakesBtn');
-  b.textContent = brakesEngaged ? 'Release brakes' : 'Engage brakes & stop';
-  b.className = brakesEngaged ? 'primary' : 'danger';
+  if (!b._armT) {
+    b.textContent = brakesEngaged ? 'Release brakes' : 'Engage brakes & stop';
+    b.className = brakesEngaged ? 'primary' : 'danger';
+  }
   if (brakesEngaged) cancelRun('brakes engaged');
 }
 $('brakesBtn').addEventListener('click', () => {
   if (!brakesEngaged) { logLine('tx', 'ENGAGE BRAKES: stop, every drive off'); send(T.ENGAGE_BRAKES); return; }
-  if (!releaseArmed) {
-    releaseArmed = true; logLine('warn', 'Click "Release brakes" again within 5 s: every drive switches on and holds where it is.');
-    setTimeout(() => { releaseArmed = false; }, 5000); return;
-  }
-  releaseArmed = false; logLine('tx', 'release brakes: every drive on, holding'); send(T.RELEASE_BRAKES);
+  if (!armed($('brakesBtn'), 'Release brakes: every drive switches on and holds where it is.')) return;
+  logLine('tx', 'release brakes: every drive on, holding'); send(T.RELEASE_BRAKES);
 });
 $('resetFaultBtn').addEventListener('click', () => { logLine('tx', 'reset fault'); send(T.RESET_FAULT); });
 
@@ -1557,6 +1579,7 @@ function onState(s) {
   runTick();
   recordFrame(s);
   torqueFrame(s);
+  if (window.__chairHosted) hostStatus();
 }
 function onFrame(f) {
   if (f.module === MODULE_DISCOVERY && f.reply && f.type === T_LIST_MODULES) return;
@@ -1573,7 +1596,7 @@ async function connect(kind) {
   let t = null;
   try {
     setStatus('busy', 'connecting…');
-    t = kind === 'usb' ? new UsbTransport() : new SerialTransport();
+    t = kind === 'usb' ? new UsbTransport() : kind === 'host' ? new HostTransport() : new SerialTransport();
     await t.open();
     transport = t; parser.reset();
     setStatus('ok', 'connected'); logLine('ok', 'connected: ' + t.describe());
@@ -1603,9 +1626,9 @@ function onLinkLost() {
   $('telemAge').textContent = ''; update();
 }
 function setConnected(on) {
-  $('connectUsbBtn').disabled = on || !navigator.usb;
-  $('connectSerialBtn').disabled = on || !navigator.serial;
-  $('disconnectBtn').disabled = !on;
+  $('connectUsbBtn').disabled = on || !navigator.usb || HOSTED;
+  $('connectSerialBtn').disabled = on || !navigator.serial || HOSTED;
+  $('disconnectBtn').disabled = !on || HOSTED;
   for (const id of ['stopBtn', 'brakesBtn', 'resetFaultBtn', 'torqueBtn', 'torqueIn', 'speedBtn', 'speedIn']) $(id).disabled = !on;
 }
 $('connectUsbBtn').addEventListener('click', () => connect('usb'));
@@ -1625,6 +1648,7 @@ if (!navigator.usb && !navigator.serial) logLine('err', 'This browser has neithe
 
 function resize() { document.documentElement.style.setProperty('--top', ($('bar').offsetHeight + 18) + 'px'); const w = stage.clientWidth, h = stage.clientHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize);
+new ResizeObserver(() => resize()).observe(stage); // the stacked (narrow) layout changes the view's size without a window resize
 if (window.ResizeObserver) new ResizeObserver(resize).observe($('bar'));
 
 // ============================ go ============================
@@ -1636,5 +1660,78 @@ update();
 $('loading').hidden = true;
 (function loop() { controls.update(); renderer.render(scene, camera); requestAnimationFrame(loop); })();
 window.__ready = true;
+// ---- the chair panel (hosted): a status summary up, a few commands down. Every command goes through
+// this console's own planning and checks (Go paths, limits, drive refusals), so the panel cannot do
+// anything this page would refuse. Confirmations happen on the panel (click again within 5 s).
+var hostLastWarn = '', hostLastPost = 0, hostPadAt = 0; // var: logLine may run before this line
+const ALL6 = ['FL', 'FR', 'RL', 'RR', 'L', 'R'];
+function poseNear(a, b) {
+  if (!a || !b) return false;
+  for (const c of CORNERS) if (a.corner[c.key] === null || a.corner[c.key] === undefined || Math.abs(a.corner[c.key] - b.corner[c.key]) > 1.5) return false;
+  for (const m of MIDS) if (!a.mid[m.key] || Math.abs(a.mid[m.key][0] - b.mid[m.key][0]) > 2 || Math.abs(a.mid[m.key][1] - b.mid[m.key][1]) > 2) return false;
+  return true;
+}
+function poseName() {
+  const p = {corner: {...live.corner}, mid: {...live.mid}};
+  if (poseNear(p, HOME)) return 'home';
+  if (poseNear(p, presetPose('holo'))) return 'holonomic';
+  if (poseNear(p, presetPose('fwd'))) return 'forward';
+  return CORNERS.every((c) => live.corner[c.key] !== null) && MIDS.every((m) => live.mid[m.key]) ? 'other' : 'unknown';
+}
+function hostStatus(force) {
+  const now = performance.now();
+  if (!force && now - hostLastPost < 150) return;
+  hostLastPost = now;
+  const ms = Object.values(motorLive), d = pad.lastDrive;
+  window.parent.postMessage({chair: 1, kind: 'status', module: MODULE, status: {
+    conn: !!transport, live: now - lastTelemetry < 2000, brakes: brakesEngaged,
+    motorsOk: ms.length > 0 && ms.every((m) => m.ok), fault: ms.some((m) => m.ok && (m.statusword & 0x0008)),
+    running: !!run, pose: poseName(),
+    torqueNm: info && info.torqueLimit ? pmToNm(info.torqueLimit) : null, torqueMaxNm: info ? pmToNm(info.torqueCeiling) : null,
+    drive: d ? {mode: d.mode, state: d.state, source: d.source, holoWhy: d.holoWhy, fwdWhy: d.fwdWhy, lastStop: d.lastStop, vx: d.vx, vy: d.vy, wz: d.wz} : null,
+    can: $('canInfo').textContent, warn: hostLastWarn,
+  }}, '*');
+}
+function hostCommand(c) {
+  const a = c.args || {};
+  switch (c.action) {
+    case 'release': if (brakesEngaged) { logLine('tx', 'release brakes (chair panel): every drive on, holding'); send(T.RELEASE_BRAKES); } break;
+    case 'engage': logLine('tx', 'ENGAGE BRAKES (chair panel)'); send(T.ENGAGE_BRAKES); break;
+    case 'resetFault': logLine('tx', 'reset fault (chair panel)'); send(T.RESET_FAULT); break;
+    case 'torque': $('torqueIn').value = a.nm; $('torqueBtn').click(); break;
+    case 'pose':
+      if (a.name === 'home') homeTargets(ALL6);
+      else { const pz = presetPose(a.name === 'holonomic' ? 'holo' : 'fwd'); if (!pz) { logLine('err', a.name + ': not allowed by the limits'); break; } setTargets(pz); }
+      logLine('sys', a.name + ' (chair panel): Go all');
+      goTo(ALL6);
+      break;
+    case 'driveMode': padRelease(); logLine('tx', 'drive mode: ' + (MODE_NAME[a.mode] || a.mode) + ' (chair panel)'); send(T.DRIVE_MODE, pack(['u8', a.mode])); break;
+    case 'pad': // hold-to-run from the panel: x / y / twist while held; released on held=false or 0.4 s of silence
+      hostPadAt = performance.now();
+      if (!a.held) { if (pad.held) padRelease(); break; }
+      if (!driving()) break;
+      pad.held = true; padSet(a.x, a.y); pad.tw = a.tw; $('dvTwist').value = a.tw;
+      if (a.scale) $('dvScale').value = a.scale;
+      break;
+  }
+  hostStatus(true);
+}
+setInterval(() => { if (pad.held && hostPadAt && performance.now() - hostPadAt > 400) { hostPadAt = 0; padRelease(); } }, 100);
+if (HOSTED) {
+  window.__chairHosted = true;
+  for (const id of ['connectUsbBtn', 'connectSerialBtn', 'disconnectBtn']) $(id).hidden = true;
+  addEventListener('message', (e) => {
+    const m = e.data;
+    if (e.source !== window.parent || !m || m.chair !== 1) return;
+    if (m.kind === 'link') {
+      if (m.up && !(transport instanceof HostTransport)) connect('host');
+      else if (!m.up && transport instanceof HostTransport) { const t = transport; onLinkLost(); t.close(); logLine('err', 'link lost (chair console)'); }
+    } else if (m.kind === 'rx') { if (transport instanceof HostTransport && transport.onData) transport.onData(m.bytes); }
+    else if (m.kind === 'stop') stopAll(true);
+    else if (m.kind === 'cmd') hostCommand(m);
+    else if (m.kind === 'statusPlease') hostStatus(true);
+  });
+  window.parent.postMessage({chair: 1, kind: 'ready', module: MODULE}, '*');
+}
 // test hook for headless checks: feed raw device bytes / fake a connection
 window.__baseConsole = {target: () => clonePose(target), home: () => HOME && clonePose(HOME), homeCheck: () => HOME && ['L','R'].map((s) => sideStatus(HOME, s)), levelRange: () => LEVEL_RANGE, feed: (bytes) => { for (const f of parser.feed(bytes)) onFrame(f); }, fakeConnect: () => { window.__sent = []; transport = {send: async (b) => { window.__sent.push(Array.from(b)); }, close: async () => {}}; setConnected(true); }};

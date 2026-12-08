@@ -63,6 +63,10 @@ public:
   // neither, so the pair never splits).
   bool setpoint_ready(bool &ready);
   bool stream_setpoint(float position_degrees, float velocity_degrees_per_second);
+  // Velocity streaming (optional, off by default; EyouMotor::enter_velocity_mode /
+  // set_target_velocity on both, the secondary mirrored). hold_position() leaves it.
+  bool enter_velocity_mode(float ramp_degrees_per_second_squared);
+  bool stream_velocity(float velocity_degrees_per_second);
   // Profile velocity / acceleration / deceleration on both motors (no mode change).
   bool set_profile_position_config(const EyouMotor::ProfilePositionConfig &config);
   // Hold where each motor is (EyouMotor::hold_position on both).

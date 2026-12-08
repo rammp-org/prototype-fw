@@ -32,7 +32,10 @@ swaps the actuator layer for `EyouMotor`/`PairedEyouActuator`.
   `stop`, `set <pair> <deg>`, `get`, `status`, `release`, `zero <pair|all>`,
   `zero_align <pair|all>`, `ik <x> <y>`, `ik_ref <x_rel> <y_rel>`,
   `torque_limit <Nm>`, `torque_limit_permille <n>`, `reset_fault`,
-  `set_node_id <old> <new>`, `can`, `can_recover`.
+  `set_node_id <old> <new>`, `can`, `can_recover`; since 2026-12-07 `home` goes to M3
+  (120, 290) (the reference pose (170, 230) is outside the Rev E limits), and
+  `stream_tuning <lead_ms> <every>` / `heartbeat_test` / `stream_mode <0|1>` tune and test
+  pose-move streaming (see `../base_linkage/README.md`, the chair build).
 - **Safety, from the single-actuator test stand and the PEAR base**
   (`main/stem_controller.*`, `main/Kconfig.projbuild`):
   - every motor's **torque limit** (CANopen Max torque 0x6072, per-thousand
@@ -102,8 +105,9 @@ warning-as-error for `espp/esp32-p4-eth` under ESP-IDF 6.1 (its DPI callback
 struct gained an `on_vsync` field); drop that block once espp ships a fix.
 
 Host-side tests (no hardware; kinematics vs. `Geometry.md`, the wire
-protocol against the real `stream_frame` codec, and the seat swivel against a
-simulated MyActuator in both protocols, `test/swivel_host_test.cpp`):
+protocol against the real `stream_frame` codec, the seat swivel against a
+simulated MyActuator in both protocols, `test/swivel_host_test.cpp`, and the
+seat joystick jog against a fake controller, `test/seat_joystick_host_test.cpp`):
 
 ```console
 cd test && ./run_host_tests.sh          # after one idf.py build (uses managed_components)
@@ -115,7 +119,7 @@ matplotlib).
 
 ## Seat swivel
 
-The MyActuator RMD X6-40 on CAN id 6 turns the seat through a 12-tooth pinion
+The MyActuator RMD X6-40 on CAN id 6 (7 is wanted for clarity; this V2 driver ignored `swivel_set_id 6 7 ok`, so the id must be changed with MyActuator's PC tool first, then `kSeatSwivelMotorId` in main.cpp) turns the seat through a 12-tooth pinion
 in the 100-tooth ring gear (8.33 actuator degrees per seat degree).
 `main/seat_swivel.*` drives it with absolute position commands only, inside
 limits (-90 … +90°, + = seat turns left), with follow / arrival / drift / jump
@@ -123,6 +127,42 @@ guards, and STOP stops it with the linkage. Setup (protocol, direction, the
 zero every boot) is in `web/README.md`; CLI: `swivel`, `swivel_move`,
 `swivel_jog`, `swivel_stop`, `swivel_zero`, `swivel_dir`, `swivel_protocol`,
 `swivel_clear`. The old base swivel (id 5) is gone.
+
+## Joystick seat control (staged, off at boot)
+
+Staged 2026-12-02 so the combined base + STEM build inherits it; not yet tested
+on hardware, and nothing publishes the topics yet (see below).
+
+- **Off at every boot.** `seat_joy 1` on the CLI turns it on until the next
+  reboot, `seat_joy 0` turns it off (the reply shows the state). There is no
+  web console switch yet.
+- **One switch for both sticks.** It gates the seat stick *and* the swivel
+  stick; before this change the swivel stick was always live.
+- **Seat stick** (`rammp/joystick/seat/xy_twist`, `main/seat_joystick.hpp`): a
+  rate jog. Deadband 0.2, then up to **15 mm/s** per axis. Default mapping
+  (a decision still to confirm): stick **forward = seat up** (`y_rel`), stick
+  **right = seat forward** (`x_rel`). Each tick of the 10 Hz motion task sends
+  the same re-planning MOVE the console's live drag uses, aimed slightly ahead
+  (0.3 s) of the jog point so the seat keeps moving; on release it settles on
+  the jog point.
+- **Dead man:** no sample for 300 ms counts as a released stick.
+- **Never fights another source:** a console / CLI move, STOP or the brakes
+  pause the jog until the stick returns to centre; a jog does not start while
+  another move runs; brakes engaged, measure mode or a zero mismatch refuse it.
+- **At the edge of the operable range** it slides along the edge on the free
+  axis, else holds and warns.
+- **Swivel stick** (`rammp/joystick/swivel/xy_twist`): unchanged rate control
+  (stick y, 10 °/s), only now behind `seat_joy`.
+
+**For it to do anything, the HMI must publish** `rammp/joystick/seat/xy_twist`
+and `rammp/joystick/swivel/xy_twist` as `rammp::XYTwist` (the same type as the
+drive stick; identical in the rammp-rtps main and PEAR specs, so no spec change
+or PR is needed: the topic names are local constants in `main.cpp`). The
+pace-hmi-fw side is not done.
+
+Tuning constants (speed, lead, deadband, timeout, mapping) are at the top of
+`main/seat_joystick.hpp`. Each jog tick logs one "level move" line, as live
+drag does.
 
 ## USB / hardware notes
 
@@ -132,3 +172,11 @@ zero every boot) is in `web/README.md`; CLI: `swivel`, `swivel_move`,
   connection to the device.
 - `webserial_example/` is an earlier text-protocol experiment superseded by
   the USB module + `web/stem_console.html`.
+
+## Shared with base_linkage (the chair build)
+
+The seat itself (motors, pairs, controller, swivel, joystick jog, heartbeat, motion task,
+RTPS joystick subscribers, the CLI) lives in `main/stem_seat.hpp` / `stem_seat.cpp` since
+2026-12-03; `main.cpp` adds this board's USB / OTA / core dump / Ethernet around it.
+`../base_linkage` builds the same files to run the seat next to the base on one board
+(see its README). Change the seat there once and both builds get it.

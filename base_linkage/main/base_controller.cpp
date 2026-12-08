@@ -1,6 +1,7 @@
 #include "base_controller.hpp"
 
 #include <algorithm>
+#include <vector>
 #include <cmath>
 
 namespace base {
@@ -865,6 +866,133 @@ BaseController::Result BaseController::move_mid(Side side, float a1, float a2, s
     stop_unlocked("5-bar move did not start on both cranks");
     return Result::ActuatorFailed;
   }
+  return Result::Ok;
+}
+
+BaseController::Result BaseController::move_group(const GroupMove &g, std::string &why) {
+  std::lock_guard lock(mutex_);
+  why.clear();
+  if (drive_lock_) {
+    why = "drive mode is on: switch driving off first";
+    return Result::Busy;
+  }
+  if (brakes_latched_)
+    return Result::BrakesEngaged;
+  if (level_)
+    return Result::Busy;
+  // the motors each target moves, and every argument checked before anything else
+  struct One {
+    size_t i;
+    double target_model; ///< corner s or crank angle
+    float scale;
+  };
+  std::vector<One> ones;
+  std::array<std::optional<size_t>, 2> mf{}, mr{};
+  for (size_t i = 0; i < kMotors.size(); ++i) {
+    const size_t sd = static_cast<size_t>(kMotors[i].side);
+    if (kMotors[i].role == Role::MidFront) mf[sd] = i;
+    if (kMotors[i].role == Role::MidRear) mr[sd] = i;
+  }
+  for (uint8_t c = 0; c < 4; ++c) {
+    if (!g.corner_s[c])
+      continue;
+    const float s = *g.corner_s[c], k = g.corner_scale[c];
+    if (!std::isfinite(s) || !(k > 0.0f && k <= 1.0f))
+      return Result::InvalidArgument;
+    const size_t i = corner_motor(c);
+    if (cal_.corner_sign[i] == 0) {
+      why = std::string(kMotors[i].name) + ": direction not confirmed";
+      return Result::NotCalibrated;
+    }
+    if (s < corner::kMinS || s > corner::kMaxS) {
+      why = std::string(kMotors[i].name) + " target outside its travel (-151.7 .. +44 deg)";
+      return Result::OutOfLimits;
+    }
+    ones.push_back({i, s, k});
+  }
+  for (size_t sd = 0; sd < 2; ++sd) {
+    if (!g.mid[sd])
+      continue;
+    const auto [a1, a2] = *g.mid[sd];
+    const float k = g.mid_scale[sd];
+    if (!std::isfinite(a1) || !std::isfinite(a2) || !(k > 0.0f && k <= 1.0f) || !mf[sd] || !mr[sd])
+      return Result::InvalidArgument;
+    ones.push_back({*mf[sd], a1, k});
+    ones.push_back({*mr[sd], a2, k});
+  }
+  if (ones.empty())
+    return Result::InvalidArgument;
+  for (const auto &o : ones)
+    if (watch_[o.i].active)
+      return Result::Busy;
+  // every touched side with all of its targets applied, checked as one command
+  const auto model = read_models();
+  for (size_t sd = 0; sd < kSideCount; ++sd) {
+    auto pose = side_pose_from(static_cast<Side>(sd), model);
+    Moving mv;
+    for (const auto &o : ones) {
+      if (static_cast<size_t>(kMotors[o.i].side) != sd)
+        continue;
+      if (!pose) {
+        why = "a side is not fully calibrated / not answering";
+        return Result::NotCalibrated;
+      }
+      switch (kMotors[o.i].role) {
+      case Role::Corner:
+        (kMotors[o.i].rear ? pose->rear_s : pose->front_s) = o.target_model;
+        (kMotors[o.i].rear ? mv.rear : mv.front) = true;
+        break;
+      case Role::MidFront: pose->a1 = o.target_model; mv.mid = true; break;
+      case Role::MidRear: pose->a2 = o.target_model; mv.mid = true; break;
+      default: break;
+      }
+    }
+    if (!(mv.front || mv.mid || mv.rear))
+      continue;
+    if (const auto reason = check_command(*pose, mv)) {
+      why = std::string(sd == 0 ? "left" : "right") + " side: " + std::string(*reason);
+      return Result::OutOfLimits;
+    }
+  }
+  // raw targets for all, then start all; per 5-bar the two cranks share the time as in move_mid
+  struct Go {
+    size_t i;
+    double raw, target_raw, scale;
+  };
+  std::vector<Go> go;
+  for (size_t n = 0; n < ones.size(); ++n) {
+    const auto &o = ones[n];
+    const auto raw = read_raw(o.i);
+    if (!raw || !model[o.i])
+      return Result::ActuatorFailed;
+    const auto d = raw_delta_for(o.i, o.target_model - *model[o.i], cal_);
+    if (!d)
+      return Result::ActuatorFailed;
+    go.push_back({o.i, *raw, *raw + *d, o.scale});
+  }
+  for (size_t sd = 0; sd < 2; ++sd) { // the two cranks of one 5-bar: the longer runs at the scale
+    if (!g.mid[sd])
+      continue;
+    double d1 = 0, d2 = 0;
+    for (const auto &o : ones) {
+      if (o.i == *mf[sd]) d1 = std::fabs(o.target_model - *model[o.i]);
+      if (o.i == *mr[sd]) d2 = std::fabs(o.target_model - *model[o.i]);
+    }
+    const double dmax = std::max({d1, d2, 1e-6});
+    for (auto &x : go) {
+      if (x.i == *mf[sd]) x.scale *= std::max(d1 / dmax, 1e-3);
+      if (x.i == *mr[sd]) x.scale *= std::max(d2 / dmax, 1e-3);
+    }
+  }
+  std::string names;
+  for (const auto &x : go)
+    names += std::string(names.empty() ? "" : " + ") + kMotors[x.i].name;
+  logger_.info("MOVE group: {}", names);
+  for (const auto &x : go)
+    if (!start_move(x.i, x.target_raw, x.raw, x.scale)) {
+      stop_unlocked("group move did not start on every motor");
+      return Result::ActuatorFailed;
+    }
   return Result::Ok;
 }
 

@@ -47,7 +47,7 @@ public:
     uint8_t motor_id{6};
     float min_deg{-90.0f}; ///< seat angle limits (the v3.1 viewer's swS range)
     float max_deg{90.0f};
-    float default_speed_dps{10.0f}; ///< seat deg/s when a command passes 0
+    float default_speed_dps{20.0f}; ///< seat deg/s when a command passes 0 (2x since 2026-12-04, was 10)
     float max_speed_dps{30.0f};     ///< requested speeds are clamped to this
     /// Optional: asked before every motion command; return false (and a reason)
     /// to refuse it. main wires it to the linkage state (brakes engaged,

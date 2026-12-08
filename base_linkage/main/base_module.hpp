@@ -39,6 +39,8 @@ public:
     espp::Logger::Verbosity log_level{espp::Logger::Verbosity::INFO};
     WheelHooks wheels{}; ///< the hub-wheel drives (optional)
     DriveHooks drive{};  ///< driving (optional)
+    /// Optional: run after a console STOP stopped the base (the chair build stops the seat).
+    std::function<void()> on_stop{nullptr};
   };
 
   explicit BaseModule(const Config &config);

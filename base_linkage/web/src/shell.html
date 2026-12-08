@@ -88,6 +88,20 @@ label.ck{font-size:12px;color:var(--ink-2);white-space:nowrap}
 #loading .bar{width:220px;height:4px;background:rgba(127,127,127,.25);border-radius:2px;overflow:hidden}#loading i{display:block;height:100%;width:0;background:var(--accent)}
 #loading[hidden]{display:none}
 input[type=number]{width:64px;font:inherit;font-size:12px;padding:2px 4px}
+/* a risky action takes a second click within 5 s (the same in the seat console and the chair panel) */
+button.armed{background:var(--warn);border-color:var(--warn);color:#fff}
+/* ---- narrow windows (a laptop, or one half of the chair console's Side by side): no overlays,
+   the page stacks: top bar, 3D view, view buttons, then the two card columns side by side ---- */
+@media (max-width:1250px){
+  #page1{height:auto;min-height:0;display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px;align-items:start}
+  #page1 > #bar,#page1 > #views,#page1 > .col,#page1 > #stage{position:static;width:auto;left:auto;right:auto;top:auto;bottom:auto}
+  #bar{grid-column:1/-1;order:1}
+  #stage{grid-column:1/-1;order:2;height:46vh;min-height:300px}
+  #views{grid-column:1/-1;order:3}
+  #colL{order:4}#colR{order:5}
+  .col{overflow:visible;justify-content:flex-start}
+}
+@media (max-width:760px){#page1{grid-template-columns:1fr}}
 </style></head><body>
 <div id="page1">
 <div id="stage"></div>

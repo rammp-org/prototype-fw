@@ -36,6 +36,27 @@ console). Geometry, calibration and limits: `Geometry.md`.
   publishes `MibStatus` every 500 ms. ENABLE takes the mode the pose allows (or shows ERROR
   with the reason on the HMI); the stick is ignored until it is centred once after ENABLE;
   DISABLE stops; AUTONOMOUS, SHARED and push assist are refused with the reason.
+  - **Poses and heights from the HMI** (2026-12-02; `main/pose_planner.hpp`, `main/pose_runner.*`),
+    **hold-to-run**: `BasePoseCommand` (resent ≤100 ms while held) in, `BaseStatus` (where it is,
+    allowed buttons, moving / reached / refused / stopped + reason) out every 200 ms
+    (`main/base_message.hpp`: a LOCAL COPY of the draft on Jon's rammp-rtps branch
+    `feat/base-pose-command`; pace-hmi-fw needs the same copy until it moves to rammp-rtps).
+    - Positions: HOLO, FWD, HOME (all six wheels down, level, plate 3 in off the floor) and heights
+      4 .. 9 in (10 in is past the limits: max 9.96 in). HOLO ↔ FWD, HOLO/FWD ↔ HOME, HOME ↔ height,
+      height ↔ height; a height never goes straight to a driving pose or back (greyed out on the
+      HMI from `BaseStatus.allowed`).
+    - Routes: HOLO ↔ FWD and HOLO ↔ HOME are planned once at boot (~1 min: one side check is ~15 ms
+      on the board) with the console's Go rules and run without re-checking each line (option B:
+      move_group checks each side's end pose, the watchdog checks the live pose every tick).
+      FWD → HOME = FWD → HOLO (front omnis down first) + HOLO → HOME; HOME → FWD the reverse.
+      Heights: `move_level` (all six on one plane). A move stopped part way is planned from the
+      live pose (slow, every line re-checked) and only HOLO / FWD are offered from there.
+    - Never slides a grounded middle wheel fore/aft. **The web console's Go does not check this:**
+      e.g. FWD → "All home" → Go would drag both middle wheels 100 mm (17 of the 480 test cases).
+    - Starts only with no drive mode on, brakes released, nothing moving. Release, 300 ms of
+      silence, a stick deflection, any DriveCommand or the console STOP halts it where it is.
+    - Tests: `pose_host_test` (same plans as the console's own code, `test/pose_ref/`),
+      `pose_sim_test` (simulated robot, every route and refusal), `joystick_host_test`.
   - **Spec:** rammp-rtps **main** at `eee8b44`, the commit pace-hmi-fw main pins (ROS 2 wire
     names `rt/rammp/joystick/xy_twist`, `rt/rammp/drive_command`, `rt/rammp/mib/status`), from
     this project's own submodule `external/rammp-rtps-main`. PEAR keeps `external/rammp-rtps`
@@ -93,6 +114,66 @@ console). Geometry, calibration and limits: `Geometry.md`.
   (joystick or console lost); STOP, Engage brakes, Drives off and Wheels off all end the drive
   mode; any pose test failing while driving STOPs. Wheels a mode does not use are switched off
   (shaft free), never held. Per-wheel set-points are scaled together to stay ≤ 40 rpm.
+
+## The chair build: base + seat on this board (CONFIG_BASE_WITH_SEAT)
+
+Since 2026-12-03 this firmware also runs the STEM seat, on the same board and the same
+CAN bus: the six seat motors (Eyou 91-94 for M1/M2 since 2026-12-07, 105/106 for M3; three
+pairs), the seat swivel (MyActuator id 6)
+and the seat's USB module 7 next to the base's module 8. The seat code is not copied: it
+is built from `../STEM_V3/main` (`stem_seat.hpp` and the seat controller / swivel /
+module), which STEM_V3 builds on its own too. menuconfig *Base linkage* ->
+`BASE_WITH_SEAT` (default on) turns it off for a base-only board.
+
+- **One console:** `web/chair_console.html` shows the base and seat consoles over one
+  USB link (the seat console is `../STEM_V3/web/stem_console.html`).
+- **CLI:** the base commands as before; `seat` enters the seat's commands (`help` there,
+  `exit` back).
+- **One STOP stops everything:** a base STOP (console, CLI `stop`, the HMI's DISABLE
+  ending joystick driving) also stops the seat and the swivel; a seat STOP (console, CLI,
+  a seat guard, seat "Engage brakes & stop") also stops driving, the wheels and the base
+  linkages. A repeated DISABLE from an HMI that was not driving does not stop the seat.
+- **Seat calibration:** the STEM_V3 board's zeros and swivel settings are imported once
+  on this board with `seat` -> `import_stem_cal ok` (refuses if seat values are already
+  saved here). Then `check_zero` and `swivel`; the swivel zero is confirmed every boot
+  as before (`swivel_zero keep`). The replacement M1/M2 motors 91-94 (2026-12-07) bring
+  their stand zeros with `seat` -> `import_m1m2_zeros ok` (once per board).
+- **Seat limits (operable_range.hpp Rev E, 2026-12-07):** no box any more. The seat axis M3
+  may go anywhere the linkage reaches while every part keeps its clearance from the chair:
+  35 mm from the mid-wheel motors, 40 mm from the deck and its wires, 25 mm from everything
+  else, 100 mm from the moving wheel linkages. Forward / recline limits by seat position,
+  swivel ±90°. **HOME is now M3 (120, 290)** (the old home, 170 / 230, is outside the new
+  limits). The consoles draw the old window dashed, for reference only. Project doc
+  `claude/stem_seat_window.md` (Rev B).
+- **Torque (2026-12-07):** boot limit 1.0 Nm on every base and seat motor
+  (`BASE_BOOT_TORQUE_PERMILLE` / `SEAT_BOOT_TORQUE_PERMILLE` 625). Ceilings: base 2.16 Nm
+  (1350), seat 1.36 Nm (`SEAT_MAX_TORQUE_PERMILLE` 850: x100 = 136 N m at the output, the
+  brake's holding torque).
+- **Seat joystick topics:** `rt/rammp/joystick/seat/xy_twist` and
+  `rt/rammp/joystick/swivel/xy_twist`, type `RAMMP_ROS_TYPE_XY_TWIST` (rammp-rtps main wire
+  names; STEM_V3 alone uses the PEAR names). The HMI sends these names since 2026-12-07
+  (before, it sent them without `rt/`, so they never arrived). Off at every boot: `seat_joy 1`.
+- **ProtoBOB (the HMI's ProtoBOB screen, base_message.hpp Rev C):** the joystick releases
+  and engages the brakes (base and seat together: `BaseCommand`) and moves the seat to a
+  point of its map or the swivel to an angle (`SeatMoveCommand`, hold-to-run: the HMI resends
+  it, 300 ms without one stops the move). `SeatMoveStatus` and `BaseStatus.brakes` answer.
+  Code: `seat_runner.hpp`, `seat_hooks.hpp`, `joystick_logic.hpp` Rev K/L. The seat may move
+  while driving (Rev L). Needs the RTPS limits in `sdkconfig` (readers 10, per participant 12,
+  writers per participant 8); the boot line `RTPS up on ...` lists every endpoint.
+- **Seat motion streaming (pose moves, 2026-12-07):** set-points lead the plan by 0.35 s (was
+  0.2 s) and carry the plan's own speed (was step / tick, which also sent a speed surge on each
+  move's first set-point). To compare, until reboot: `seat` -> `stream_tuning <lead_ms> <every>`
+  (`stream_tuning 0 0` shows it) and `stream_speed <0|1>` (0 = the old way); the `TEMP tick`
+  lines show the real tick period during a move. Velocity streaming
+  is an optional build (`SEAT_VELOCITY_STREAMING`, off): even built, it needs `heartbeat_test`
+  to pass, then `stream_mode 1`.
+- **Bus budget:** CAN receiver slots base 16 + wheels 12 + seat 12 + swivel 4 = 44 of 64.
+  Bus load with both telemetry streams is not measured yet: watch for "tx queue full" /
+  SDO timeouts and the seat's TEMP tick log on the first runs.
+- **Heartbeat:** the seat drives are set up as consumers of this board's heartbeat
+  (node 127, 50 ms), as on the STEM board; per the STEM notes (Nov) the Eyou drives ignored
+  it. `seat` -> `heartbeat_test` checks it now: brakes released, seat still; it pauses the
+  heartbeat 700 ms, lists which drives faulted, then engages the brakes.
 
 ## Build, flash, test
 

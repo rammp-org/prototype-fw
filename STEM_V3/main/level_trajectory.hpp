@@ -169,7 +169,8 @@ private:
     }
     // an operable-range check only makes sense from inside it: a start left
     // outside (by a Set pair) may still move back in
-    const bool start_inside = operable.base_contains(start[0] * -1.0f, start[1] * -1.0f);
+    const bool start_inside = operable.base_contains(start[0] * -1.0f, start[1] * -1.0f) &&
+                              operable.window_contains(fk.m3[0], fk.m3[1]);
     // 1. level first: seat pair alone to (level + tilt) at the start pose
     append_line(start, {start[0], start[1], -fk.m3_angle_deg + tilt_deg}, limits.max_step_deg);
     // 2. each piece in a straight M3 line
@@ -255,7 +256,7 @@ private:
       ok = ok && pairs[i] >= min_deg[i] && pairs[i] <= max_deg[i];
     }
     if (check_operable) {
-      ok = ok && operable.contains(pairs, tilt_deg);
+      ok = ok && operable.contains(pairs, tilt_deg, sol.m3[0], sol.m3[1]);
     }
     if (!ok) {
       fail_x = x;

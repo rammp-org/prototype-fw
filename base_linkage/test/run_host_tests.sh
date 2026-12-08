@@ -25,10 +25,13 @@ flags=(-std=c++20 -Wall -Wextra -I ../main)
 "$out/geometry"
 "$CXX" "${flags[@]}" -o "$out/drive" drive_host_test.cpp ../main/drive_controller.cpp
 "$out/drive"
+# preset-pose planner against the web console's own Go (pose_ref/, ~1 min)
+"$CXX" "${flags[@]}" -O2 -o "$out/pose" pose_host_test.cpp
+"$out/pose" pose_ref
 # joystick HMI logic against the real rammp-rtps message structs (the submodule)
 msgs_inc="${RAMMP_RTPS_MESSAGES:-../../external/rammp-rtps-main/components/rammp_rtps_messages/include}"
 if [[ -f "$msgs_inc/messages.hpp" ]]; then
-  "$CXX" "${flags[@]}" -I "$msgs_inc" -o "$out/joystick" joystick_host_test.cpp ../main/drive_controller.cpp
+  "$CXX" "${flags[@]}" -I "$msgs_inc" -o "$out/joystick" joystick_host_test.cpp ../main/drive_controller.cpp ../main/pose_runner.cpp
   "$out/joystick"
 else
   echo "SKIP joystick_host_test: no rammp-rtps messages at $msgs_inc (git submodule update --init external/rammp-rtps-main)"
@@ -38,3 +41,6 @@ fi
 # the simulated robot: real controller + module, simulated actuators (test/sim/), ~30 s
 "$CXX" "${flags[@]}" -I sim -I "$stream_frame_inc" -o "$out/sim" sim_host_test.cpp ../main/base_controller.cpp ../main/base_module.cpp
 "$out/sim" | grep -v '^  ok'
+# preset poses on the simulated robot: hold, release part way, press again, refusals (~1 min)
+"$CXX" "${flags[@]}" -O2 -I sim -o "$out/pose_sim" pose_sim_test.cpp ../main/pose_runner.cpp ../main/base_controller.cpp
+"$out/pose_sim" | grep -v '^  ok'

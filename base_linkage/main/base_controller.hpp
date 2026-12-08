@@ -145,6 +145,19 @@ public:
   /// speed_scale (0..1] slows the move so several linkages started together arrive together
   Result move_corner(uint8_t corner_index, float s, std::string &why, float speed_scale = 1.0f);
   Result move_mid(Side side, float a1, float a2, std::string &why, float speed_scale = 1.0f);
+  /// Several linkages started together (pose runner, 2026-12-02): every target is applied to
+  /// its side FIRST and the whole side is checked with check_command (as move_corner / move_mid
+  /// each do for one), then every move starts. One command alone may be refused where the group
+  /// is allowed: the middle at its goal with its corners not yet moved is a pose the group never
+  /// passes through. The caller checks the straight line between (pose_planner path_problem);
+  /// the watchdog follows every move as usual. All or nothing: refused = nothing started.
+  struct GroupMove {
+    std::array<std::optional<float>, 4> corner_s{};                 ///< FL, FR, RL, RR
+    std::array<float, 4> corner_scale{1, 1, 1, 1};
+    std::array<std::optional<std::array<float, 2>>, 2> mid{};      ///< left, right: a1, a2
+    std::array<float, 2> mid_scale{1, 1};
+  };
+  Result move_group(const GroupMove &g, std::string &why);
   /// Check a whole side without moving (console preview / CLI).
   Result check(Side side, const SidePose &pose, std::string &why) const;
 
