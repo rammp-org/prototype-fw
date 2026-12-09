@@ -53,6 +53,7 @@
 #include "joystick_link.hpp"
 #include "pose_runner.hpp"
 #include "seat_hooks.hpp" // the joystick's seat moves (ProtoBOB)
+#include "wave_runner.hpp" // the chair wave (console button)
 #include "cli.hpp"
 #include "coredump.hpp"
 #include "coredump_service.hpp"
@@ -536,6 +537,8 @@ extern "C" void app_main(void) {
                            },
                            .log_level = espp::Logger::Verbosity::INFO});
   // driving (Rev J): console drive pad and the joystick HMI, one controller
+  // the chair wave (below): while it runs, or is stopped part way, poses and driving are refused
+  base::WaveRunner *wave_ptr = nullptr;
   base::DriveController drive({
       .pose = [&controller] {
         const auto p = controller.drive_pose();
@@ -543,7 +546,7 @@ extern "C" void app_main(void) {
       },
       .wheels = [&wheels](const std::array<std::optional<float>, base::drive::kWheels> &sp) { return wheels.drive_set(sp); },
       .lock_linkages = [&controller](bool on) { controller.set_drive_lock(on); },
-      .allowed = [&controller] { return !controller.brakes_latched(); },
+      .allowed = [&] { return !controller.brakes_latched() && !(wave_ptr && wave_ptr->active()); },
       .max_wheel_rpm = 40.0,
   });
   // preset poses from the joystick HMI: planned and run on the board, hold-to-run
@@ -556,6 +559,7 @@ extern "C" void app_main(void) {
         if (!can_ok) return "CAN bus not up";
         if (controller.brakes_latched()) return "brakes engaged: Release brakes in the console";
         if (drive.mode() != base::drive::Mode::Off) return "drive mode is on: stop driving first";
+        if (wave_ptr && wave_ptr->active()) return "the wave is running or stopped part way: finish it (Back to HOME) or clear it in the console";
         return "";
       },
       .move_group = [&controller](const base::PoseRunner::Group &g) {
@@ -580,6 +584,97 @@ extern "C" void app_main(void) {
       .log = [&logger](const std::string &s) { logger.info("{}", s); },
       .level_speed_mm_s = 40.0f, // heights: 2x the console's 20 mm/s (2026-12-04)
   });
+  // The chair wave (wave_runner.hpp; console button, 2026-12-08). Every move is one of the
+  // controller's own checked commands; the seat tilt keeps the seat level to the floor.
+  float wave_tilt_cmd = 0.0f; // base-alone build: no seat, the tilt is only remembered
+  // the seat pair angle that is level at seat HOME (the IK's, without the tilt offset)
+  const auto seat_level_deg = [&]() -> std::optional<float> {
+    stem::PoseCommand pc{};
+    auto &sc = seat->controller();
+    if (!sc.solve(sc.config().home_x - sc.config().reference.x, sc.config().home_y - sc.config().reference.y, pc))
+      return std::nullopt;
+    return pc.pair_deg[2] - sc.seat_tilt();
+  };
+  base::WaveRunner wave({
+      .pose = [&controller] {
+        const auto p = controller.drive_pose();
+        return base::WaveRunner::Live{p.sides[0], p.sides[1], p.moving};
+      },
+      .blocked = [&]() -> std::string {
+        if (!can_ok) return "CAN bus not up";
+        if (controller.brakes_latched()) return "base brakes engaged: Release both first";
+        if (drive.mode() != base::drive::Mode::Off) return "drive mode is on: Off first";
+        if (pose_runner.status().active) return "a pose move is running";
+        if (seat && seat->controller().brakes_engaged()) return "seat brakes engaged: Release both first";
+        if (seat && seat->controller().measuring()) return "the seat is in measure mode";
+        return "";
+      },
+      .move_group = [&controller](const base::WaveRunner::Group &g) {
+        std::string why;
+        const auto r = controller.move_group({.corner_s = g.corner_s, .corner_scale = g.corner_scale, .mid = g.mid,
+                                              .mid_scale = g.mid_scale, .boost = g.boost}, why);
+        return r == base::BaseController::Result::Ok ? std::string()
+               : why.empty() ? std::string(base::BaseController::to_string(r)) : why;
+      },
+      .move_corner = [&controller](int corner, float s) {
+        std::string why;
+        const auto r = controller.move_corner(static_cast<uint8_t>(corner), s, why);
+        return r == base::BaseController::Result::Ok ? std::string()
+               : why.empty() ? std::string(base::BaseController::to_string(r)) : why;
+      },
+      .move_corner_free = [&controller](int corner, float s, float deg_s) {
+        std::string why;
+        const auto r = controller.move_corner_free(static_cast<uint8_t>(corner), s, deg_s, why);
+        return r == base::BaseController::Result::Ok ? std::string()
+               : why.empty() ? std::string(base::BaseController::to_string(r)) : why;
+      },
+      .stop = [&](const char *why) {
+        logger.warn("{}: STOP (base and seat)", why);
+        controller.stop();
+        stop_seat();
+      },
+      .speed_deg_s = [&controller] { return controller.speed(); },
+      .seat_ready = [&]() -> std::string {
+        if (!seat) return "";
+        auto &sc = seat->controller();
+        if (sc.moving()) return "the seat is moving";
+        const auto st = sc.snapshot(false);
+        const float hx = sc.config().home_x - sc.config().reference.x, hy = sc.config().home_y - sc.config().reference.y;
+        if (!st.pose_valid) return "the seat position is not known";
+        if (std::fabs(st.pose_x - hx) > 4.0f || std::fabs(st.pose_y - hy) > 4.0f) return "not at seat HOME: Home the seat first";
+        if (std::fabs(sc.seat_tilt()) > 0.5f) return "tilt is not 0: set the seat tilt to 0 first";
+        const auto level = seat_level_deg();
+        if (!level || std::fabs(st.pair_deg[2] - *level) > 1.0f) return "the seat is not level (M3 off its level angle)";
+        const auto sw = seat->swivel().snapshot();
+        if (!sw.zero_valid || !std::isfinite(sw.seat_deg)) return "swivel zero not confirmed this boot (seat console: Keep saved zero / Set zero here)";
+        if (sw.moving || std::fabs(sw.seat_deg) > 2.0f) return "the seat is not facing forward (swivel 0)";
+        return "";
+      },
+      .seat_tilt = [&](float tilt_deg, float deg_s) -> std::string {
+        wave_tilt_cmd = tilt_deg;
+        if (!seat) return "";
+        const auto r = seat->controller().tilt_move(tilt_deg, deg_s); // one smooth planned move
+        return r == stem::StemController::Result::Ok ? std::string() : std::string(stem::StemController::to_string(r));
+      },
+      .seat_tilt_now = [&]() -> std::optional<float> {
+        if (!seat) return wave_tilt_cmd;
+        const auto level = seat_level_deg();
+        const auto st = seat->controller().snapshot(false);
+        if (!level || !st.pose_valid) return std::nullopt;
+        return st.pair_deg[2] - *level; // measured seat pair angle - its level angle
+      },
+      .log = [&logger](const std::string &s) { logger.info("{}", s); },
+  });
+  wave_ptr = &wave;
+  espp::Task wave_task({.callback = [&](std::mutex &m, std::condition_variable &cv) -> bool {
+                          wave.tick();
+                          std::unique_lock<std::mutex> lock(m);
+                          cv.wait_for(lock, std::chrono::milliseconds(100));
+                          return false;
+                        },
+                        .task_config = {.name = "base_wave", .stack_size_bytes = 12288, .priority = 3}});
+  if (can_ok)
+    wave_task.start();
   base::poses::plan_yield() = [] { vTaskDelay(1); }; // a long plan lets the idle tasks run
   espp::Task pose_task({.callback = [&](std::mutex &m, std::condition_variable &cv) -> bool {
                           if (!pose_runner.precomputed())
@@ -604,6 +699,7 @@ extern "C" void app_main(void) {
     wheel_task.start();
   stop_base_for_seat = [&] {
     logger.warn("seat STOP: stopping the base too (driving, wheels, linkages)");
+    wave.abort("seat STOP");
     drive.stop("seat STOP");
     wheels.stop_all();
     controller.stop();
@@ -651,28 +747,60 @@ extern "C" void app_main(void) {
   std::optional<base::SeatRunner> seat_runner;
   if (seat)
     seat_runner.emplace(base::stem_seat_hooks(*seat, [&] { stop_seat(); }));
+  // The chair's brakes in the same instant (2026-12-08, Jon): the base and the seat are both
+  // halted and latched first, then all their drives (8 + 6) switch off / on with one group call
+  // (EyouMotor::disable_together / enable_together: the frames back to back, then confirmed).
+  // Before: the base's drives one at a time, then the seat's pair by pair, each waited for.
+  const auto chair_drives = [&] {
+    std::vector<EyouMotor *> v;
+    for (EyouMotor *m : controller.motor_ptrs())
+      v.push_back(m);
+    if (seat)
+      for (EyouMotor *m : seat->controller().motor_ptrs())
+        v.push_back(m);
+    return v;
+  };
+  const auto chair_engage_brakes = [&] {
+    wave.abort("brakes engaged");
+    stop_seat();
+    controller.engage_prepare();
+    if (seat)
+      seat->controller().engage_prepare();
+    const auto drives = chair_drives();
+    const bool ok = EyouMotor::disable_together(drives, 300);
+    controller.engage_done(ok);
+    if (seat)
+      seat->controller().engage_done(ok);
+    return ok;
+  };
+  const auto chair_release_brakes = [&](std::string &why) {
+    if (!controller.release_prepare()) {
+      controller.release_done(false);
+      why = "a base motor is not ready (torque limit or no answer, see the log)";
+      return false;
+    }
+    if (seat && !seat->controller().release_prepare()) {
+      controller.release_done(false);
+      why = "the seat is in measure mode (see the log)";
+      return false;
+    }
+    const auto drives = chair_drives();
+    const bool ok = EyouMotor::enable_together(drives, 1000);
+    if (!ok)
+      EyouMotor::disable_together(drives, 300); // all or nothing
+    controller.release_done(ok);
+    if (seat)
+      seat->controller().release_done(ok);
+    if (!ok)
+      why = "a drive did not switch on (see the log); every brake engaged again";
+    return ok;
+  };
   base::JoystickLink joystick({.drive = drive,
                                .pose = &pose_runner,
                                .on_disable = [&] { stop_seat(); },
                                .seat = seat_runner ? &*seat_runner : nullptr,
-                               .release_brakes = [&](std::string &why) {
-                                 if (!controller.release_brakes()) {
-                                   why = "a base drive did not switch on (see the log)";
-                                   return false;
-                                 }
-                                 if (seat && !seat->controller().release_brakes()) {
-                                   controller.engage_brakes(); // all or nothing
-                                   why = "a seat drive did not switch on (see the log)";
-                                   return false;
-                                 }
-                                 return true;
-                               },
-                               .engage_brakes = [&] {
-                                 stop_seat();
-                                 controller.engage_brakes();
-                                 if (seat)
-                                   seat->controller().engage_brakes();
-                               }});
+                               .release_brakes = chair_release_brakes,
+                               .engage_brakes = [&] { chair_engage_brakes(); }});
   espp::Task rtps_task({.callback = [&](std::mutex &m, std::condition_variable &cv) -> bool {
                           if (!eth_ok)
                             return true;
@@ -827,7 +955,39 @@ extern "C" void app_main(void) {
                 .holo_w_deg = static_cast<float>(base::DriveController::kHoloCaps.w_deg_s),
                 .fwd_v = static_cast<float>(base::DriveController::kFwdCaps.v_mps),
                 .fwd_w_deg = static_cast<float>(base::DriveController::kFwdCaps.w_deg_s)},
-      .on_stop = [&] { stop_seat(); },
+      .on_stop = [&] {
+        wave.abort("STOP (console)");
+        stop_seat();
+      },
+      .wave = [&](uint8_t action, uint8_t waves, std::string &err) -> uint32_t {
+        switch (action) {
+        case 0: // stop: base and seat, the wave stays "stopped part way"
+          wave.abort("STOP (wave button)");
+          controller.stop();
+          stop_seat();
+          break;
+        case 1: err = wave.start(waves); break;
+        case 2: wave.ping(); break;
+        case 3: err = wave.go_on(); break;
+        case 4: err = wave.back_home(); break;
+        case 5: wave.reset(); break;
+        default: err = "unknown wave action"; break;
+        }
+        const auto s = wave.status();
+        // a stop reason is told once, as the answer to the next ping
+        static std::string told;
+        if (err.empty() && action == 2 && s.state == base::WaveRunner::State::Stopped && told != s.reason) {
+          told = s.reason;
+          err = "wave stopped: " + s.reason;
+        }
+        if (s.state != base::WaveRunner::State::Stopped)
+          told.clear();
+        return static_cast<uint32_t>(s.state) | static_cast<uint32_t>(s.stage) << 8 | static_cast<uint32_t>(s.done) << 16 |
+               static_cast<uint32_t>(s.cycles) << 24;
+      },
+      // the chair console's "both" buttons: base + seat drives in the same instant
+      .engage_chair = [&] { return chair_engage_brakes(); },
+      .release_chair = [&](std::string &why) { return chair_release_brakes(why); },
   });
   std::optional<stem::StemModule> stem_module; // module 7: the seat (chair build)
   if (seat)

@@ -200,6 +200,50 @@ StemController::Result StemController::set_seat_tilt(float tilt_deg, float rpm) 
   return Result::Ok;
 }
 
+// Seat tilt as ONE smooth planned move (2026-12-08, the chair wave): set_seat_tilt() with no move
+// running jumps the seat pair at the drive's own profile speed, so a tilt fed in steps looked
+// choppy. Here the tilt change is a level-trajectory move to the same M3 point: the seat pair
+// alone, trapezoid at `speed_deg_s`, streamed like every other move (same guards, same STOP).
+StemController::Result StemController::tilt_move(float tilt_deg, float speed_deg_s) {
+  if (!std::isfinite(tilt_deg) || !std::isfinite(speed_deg_s) || speed_deg_s <= 0.0f) {
+    return Result::InvalidArgument;
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (measuring_) {
+    return Result::Measuring;
+  }
+  if (brakes_engaged_) {
+    return Result::BrakesEngaged;
+  }
+  if (any_zero_mismatch_unlocked() && recheck_mismatch_unlocked()) {
+    logger_.error("tilt move rejected: pair zero mismatch");
+    return Result::ZeroMismatch;
+  }
+  if (!config_.operable.tilt_contains(tilt_deg)) {
+    return Result::OutOfLimits;
+  }
+  float x = target_x_, y = target_y_;
+  if (!target_valid_ && !run_) {
+    // no commanded target yet (after boot): stay at the measured M3 point
+    std::array<float, 2> m1{}, m2{};
+    IkSolution fk{};
+    if (!config_.m1_seat.get_position(m1) || !config_.m2_seat.get_position(m2) ||
+        !solve_fk_reference(-m1[0], -m2[0], config_.reference, fk, config_.geometry)) {
+      logger_.error("tilt move rejected: the seat position is not known");
+      return Result::ActuatorFailed;
+    }
+    x = fk.m3[0] - config_.reference.x;
+    y = fk.m3[1] - config_.reference.y;
+  }
+  const float previous_tilt = seat_tilt_deg_.load();
+  seat_tilt_deg_.store(tilt_deg);
+  const Result r = start_move_unlocked(x, y, std::min(speed_deg_s, config_.max_move_speed_deg_s));
+  if (r != Result::Ok) {
+    seat_tilt_deg_.store(previous_tilt);
+  }
+  return r;
+}
+
 bool StemController::solve(float x_rel, float y_rel, PoseCommand &out) const {
   if (!std::isfinite(x_rel) || !std::isfinite(y_rel)) {
     return false;
@@ -873,20 +917,50 @@ bool StemController::release_brakes() {
     }
     return ok;
   }
+  if (!release_prepare()) {
+    return false;
+  }
+  // EyouMotor has no separate brake relay: enabling the drives releases the brakes, and the
+  // drives then HOLD the pose (target = where each one is). All six together (2026-12-08:
+  // before, pair by pair and side by side, each waited for); all or nothing.
+  bool ok = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto motors = motor_ptrs();
+    ok = EyouMotor::enable_together(motors, 1000);
+    if (!ok) {
+      EyouMotor::disable_together(motors, 300);
+    }
+  }
+  release_done(ok);
+  return ok;
+}
+
+std::array<EyouMotor *, kMotorCount> StemController::motor_ptrs() const {
+  std::array<EyouMotor *, kMotorCount> p{};
+  for (size_t i = 0; i < config_.motors.size() && i < kMotorCount; ++i) {
+    p[i] = &config_.motors[i];
+  }
+  return p;
+}
+
+bool StemController::release_prepare() {
   std::lock_guard<std::mutex> lock(mutex_);
-  // EyouMotor has no separate brake relay: enabling the drives releases the
-  // brakes, and the drives then HOLD the pose (target = where each one is).
-  const bool m2_ok = config_.m2_seat.enable_drive();
-  const bool m1_ok = config_.m1_seat.enable_drive();
-  const bool m3_ok = config_.m3_seat.enable_drive();
-  const bool ok = m1_ok && m2_ok && m3_ok;
+  if (measuring_) {
+    logger_.warn("release refused here: measure mode is on (release from the seat console)");
+    return false;
+  }
+  return true;
+}
+
+void StemController::release_done(bool ok) {
+  std::lock_guard<std::mutex> lock(mutex_);
   if (ok) {
     brakes_engaged_.store(false);
     recheck_mismatch_unlocked(); // a boot with the drives unpowered left a stale flag
   }
-  logger_.info("brakes released (drives enabled, holding): M1_Seat={} M2_Seat={} M3_Seat={}",
-               m1_ok, m2_ok, m3_ok);
-  return ok;
+  logger_.info("brakes released (drives enabled, holding): {}",
+               ok ? "every seat drive" : "FAILED - every seat drive off again");
 }
 
 bool StemController::start_engaged() {
@@ -903,7 +977,20 @@ bool StemController::start_engaged() {
 }
 
 bool StemController::engage_brakes() {
+  engage_prepare();
+  bool ok = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto motors = motor_ptrs();
+    ok = EyouMotor::disable_together(motors, 300); // all six at once (2026-12-08)
+  }
+  engage_done(ok);
+  return ok;
+}
+
+bool StemController::engage_prepare() {
   std::lock_guard<std::mutex> lock(mutex_);
+  brakes_engaged_.store(true); // moves refused from here on
   if (!measuring_) {
     stop_unlocked(); // decelerate to rest first (any move), then switch off
   } else if (config_.on_stop) {
@@ -915,15 +1002,13 @@ bool StemController::engage_brakes() {
     }
     measuring_.store(false);
   }
-  bool ok = true;
-  for (uint8_t i = 0; i < kPairCount; ++i) {
-    ok = actuator(static_cast<Pair>(i)).disable_drive() && ok;
-  }
-  brakes_engaged_.store(true);
   target_valid_ = false;
+  return true;
+}
+
+void StemController::engage_done(bool ok) {
   logger_.warn("brakes ENGAGED: drives off{} - moves are refused until the brakes are released",
                ok ? "" : " (a drive did not confirm, check the motor table)");
-  return ok;
 }
 
 StemController::Result StemController::set_measure_mode(bool on, int8_t drive_mode) {
@@ -1071,6 +1156,34 @@ bool StemController::zero(std::optional<Pair> pair, bool align) {
       check_pair_unlocked(static_cast<Pair>(i));
     }
   }
+  target_valid_ = false;
+  return ok;
+}
+
+bool StemController::zero_pair_to(Pair pair, float pair_deg) {
+  if (!std::isfinite(pair_deg)) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (measuring_) {
+    logger_.warn("zero_to refused: measure mode is on");
+    return false;
+  }
+  if (run_) {
+    stop_unlocked();
+  }
+  auto &a = actuator(pair);
+  EyouMotor *primary = motor_by_id(a.primary_id());
+  EyouMotor *secondary = motor_by_id(a.secondary_id());
+  if (primary == nullptr || secondary == nullptr) {
+    logger_.error("zero_to: {} motors not found", stem::to_string(pair));
+    return false;
+  }
+  // software zero only (as zero()): nothing moves; the secondary is the mirror
+  const bool ok = primary->zero_at(pair_deg) && secondary->zero_at(-pair_deg);
+  logger_.info("{} pair zeroed so the current position reads {:.2f} deg: {}", stem::to_string(pair),
+               pair_deg, ok ? "ok" : "FAILED");
+  check_pair_unlocked(pair);
   target_valid_ = false;
   return ok;
 }

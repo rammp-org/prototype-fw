@@ -267,6 +267,9 @@ public:
   /// immediately; rejected if the resulting seat angle leaves the limits.
   Result set_seat_tilt(float tilt_deg, float rpm);
   float seat_tilt() const { return seat_tilt_deg_.load(); }
+  /// The same tilt change as ONE smooth planned move at `speed_deg_s` (seat pair deg/s): the M3
+  /// point stays where it is. For a tilt that has to follow something slow (the chair wave).
+  Result tilt_move(float tilt_deg, float speed_deg_s);
 
   /// Stop every pair where it is: halt (profile deceleration, drives stay
   /// enabled and HOLD the linkage), and disable the pairs whose halt was not
@@ -279,6 +282,18 @@ public:
   /// switch every drive off so the brakes hold. Moves, pair sets and tilt are
   /// refused (Result::BrakesEngaged) until release_brakes().
   bool engage_brakes();
+  /// The two above in halves, so the chair (main.cpp) can switch the seat's and the base's
+  /// drives in the same instant (EyouMotor::disable_together / enable_together over both,
+  /// 2026-12-08). engage_prepare: moves refused, any move stopped to rest, measure mode left;
+  /// then every drive off; then engage_done(all confirmed off). release_prepare: false in
+  /// measure mode (release from the seat console then); then every drive on; then
+  /// release_done(all on) - false keeps the brakes on (the caller switched them off again).
+  bool engage_prepare();
+  void engage_done(bool ok);
+  bool release_prepare();
+  void release_done(bool ok);
+  /// Every seat motor, for the group switching above.
+  std::array<EyouMotor *, kMotorCount> motor_ptrs() const;
   bool brakes_engaged() const { return brakes_engaged_.load(); }
   // Boot state: drives off (brakes holding), moves refused until the user
   // releases the brakes from the console. No stop / halt (nothing is moving).
@@ -315,6 +330,11 @@ public:
   }
   /// Re-zero one pair (or all when `pair` is empty). Clears the tracked target.
   bool zero(std::optional<Pair> pair, bool align);
+  /// Re-zero one pair so its CURRENT position reads `pair_deg` (primary pair_deg, secondary
+  /// -pair_deg); nothing moves. For a seat (M3) re-level at any pose: level the seat by hand
+  /// with `set`, then zero_to the IK's level angle for that pose. Not saved: save_zero after.
+  /// (2026-12-08: `zero` alone is right only where the IK angle is 0.) Clears the target.
+  bool zero_pair_to(Pair pair, float pair_deg);
   /// Persist every pair's software zero to NVS.
   bool save_zero();
   /// Read every motor's saved software zero without changing active offsets.

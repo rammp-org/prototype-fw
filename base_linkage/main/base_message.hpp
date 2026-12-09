@@ -13,6 +13,8 @@
  * BaseStatus.brakes (appended: old readers ignore it), SeatMoveCommand / SeatMoveStatus (the
  * seat to a point of its 2D map, the swivel to an angle; hold-to-run). New topics only: the Rev B
  * ones are unchanged.
+ * Rev D (2026-12-08): SeatMoveKind SWIVEL_ZERO and SWIVEL_JOG (appended), so the swivel can be
+ * zeroed from the joystick after a power-on. No layout change.
  *
  * - C++20. Each struct IS the wire layout: XCDR1, fields in declaration order. Enums are
  *   scoped with a fixed width; new values are appended so old ones keep their numbers.
@@ -149,6 +151,10 @@ enum class SeatMoveKind : uint8_t {
   STOP = 0,   /**< stop the seat and the swivel now */
   POINT = 1,  /**< the seat (five-bar) to (x_mm, y_mm); the seat stays level */
   SWIVEL = 2, /**< the swivel to swivel_ddeg */
+  /** Rev D. One shot per seq (resends of the same seq are ignored), not hold-to-run: */
+  SWIVEL_ZERO = 3, /**< the swivel's zero = where the seat faces now (it must stand still) */
+  SWIVEL_JOG = 4,  /**< the swivel by swivel_ddeg from where it is, at most +-20 (2 deg); needs no
+                        zero, so it can bring an unzeroed seat to straight ahead */
 };
 
 /** Rev C: the seat to a point of its 2D map, or the swivel to an angle. Hold-to-run, exactly as

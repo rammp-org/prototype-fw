@@ -1,0 +1,86 @@
+{
+  "format": "stem_motor_replacement v1",
+  "revision": "C",
+  "date": "2026-12-07",
+  "summary": "STEM M1_Seat / M2_Seat motors 101-104 (PHU-25H-110 -F) are replaced by new non-F PHU-25H-110 motors with NEW node ids 91-94. Each new motor is zeroed on the EYOU stand (arm tip on the plate = an output M4 hole at 12 o'clock = 0 deg) and installed at the same angle as the motor it replaces, so the linkage pose and every angle-based setting stay the same. Only the node ids and the zeros change.",
+  "zero_meaning": "zero_offset_pulses = the drive's raw position (0x6064, 52428800 pulses per output turn) at the stand zero. The controller stores it as the software zero: EyouMotor NVS namespace 'eyou_motor', key 'zero_<node id>'.",
+  "motors": [
+    {
+      "slot": "M1_Seat secondary",
+      "replaces": 101,
+      "new_node_id": 91,
+      "id_during_calibration": 111,
+      "zero_offset_pulses": -8459337,
+      "install_angle_deg": 25.22,
+      "calibrated": "2026-12-04, 3 runs within 0.007 deg",
+      "status": "zeroed on the stand, set to +25.22 deg, re-ID'd to 91 (2026-12-07)",
+      "id_now": 91
+    },
+    {
+      "slot": "M1_Seat primary",
+      "replaces": 102,
+      "new_node_id": 92,
+      "id_during_calibration": 112,
+      "zero_offset_pulses": -14884407,
+      "install_angle_deg": -25.25,
+      "calibrated": "2026-12-04, 3 runs within 0.006 deg",
+      "status": "zeroed on the stand, set to -25.25 deg, re-ID'd to 92 (2026-12-07)",
+      "id_now": 92
+    },
+    {
+      "slot": "M2_Seat secondary",
+      "replaces": 103,
+      "new_node_id": 93,
+      "id_during_calibration": 113,
+      "zero_offset_pulses": -17121462,
+      "install_angle_deg": -0.22,
+      "calibrated": "2026-12-04, 3 runs within 0.024 deg",
+      "status": "zeroed on the stand, set to -0.22 deg, re-ID'd to 93 (2026-12-07)",
+      "id_now": 93
+    },
+    {
+      "slot": "M2_Seat primary",
+      "replaces": 104,
+      "new_node_id": 94,
+      "id_during_calibration": 114,
+      "zero_offset_pulses": -9884469,
+      "install_angle_deg": 0.25,
+      "calibrated": "2026-12-04, 3 runs within 0.004 deg",
+      "status": "zeroed on the stand, set to +0.25 deg, re-ID'd to 94 (2026-12-07)",
+      "id_now": 94
+    }
+  ],
+  "unchanged": "M3_Seat 105 / 106 (seat tilt) keep their ids and zeros. Base nodes 107-114 and the swivel MyActuator (CAN id 6) are not affected. Ids 91-94 are not used by anything else on the chair bus.",
+  "controller_changes": [
+    "STEM_V3/main/stem_seat.cpp lines 733-736: EyouMotor ids 101, 102, 103, 104 -> 91, 92, 93, 94 (keep the order: the pairs are built from actuators_[1]/[0] for M1 and [3]/[2] for M2). One copy of this code serves both STEM_V3 and base_linkage (CONFIG_BASE_WITH_SEAT).",
+    "Chair / STEM board NVS: write zero_91..zero_94 = the zero_offset_pulses above. The existing import_stem_cal (stem_seat.cpp lines 45-46 + 654) writes the OLD 101-104 values, and its 'force' also rewrites 105/106 and the swivel with the 2026-12-02 read-out, so it needs the four new entries and should not overwrite the M3 / swivel values that may have changed since.",
+    "Text only: stem_seat.cpp line 374 ('the pairs use 101-106') and lines 754-755 (startup log), stem_controller.hpp lines 101-102 (comments).",
+    "Not changed: angles, operable range, IK, limits, tilt offset - the new motors sit at the same angles from the same stand zero."
+  ],
+  "checks_after_install": [
+    "Each pair reads mirrored within 0.3 deg (91 + 92 ~ 0, 93 + 94 ~ 0); check_zero passes.",
+    "Each new motor reads within ~1 deg of its install_angle_deg at the home pose.",
+    "First moves with a low torque limit."
+  ],
+  "lost_features": "The non-F motors have no output torque sensor (0x27BD): the pair-balance tool and measure mode do not work on M1/M2. Motion and telemetry are unaffected (the sensor read is skipped).",
+  "revision_history": [
+    {
+      "rev": "C",
+      "date": "2026-12-07",
+      "change": "All four re-ID'd with the EYOU tool (111->91, 112->92, 113->93, 114->94). Ready for the chair controller."
+    },
+    {
+      "rev": "B",
+      "date": "2026-12-04",
+      "change": "112-114 calibrated and zeros added; 112/113 moved to install angle; torque-limit restore note."
+    },
+    {
+      "rev": "A",
+      "date": "2026-12-04",
+      "change": "First issue (111 only)."
+    }
+  ],
+  "open_items": [
+    "Power-off check: not separately recorded. After install, confirm each motor reads within ~1 deg of install_angle_deg at the home pose before any powered move (see checks_after_install)."
+  ]
+}

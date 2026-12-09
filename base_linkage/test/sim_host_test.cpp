@@ -133,6 +133,30 @@ int main() {
     check(r.c->move_corner(0, 0.0f, why) == R::Ok, "FL to 0 accepted: no per-command step limit (31.5 deg)");
     r.run(10000ms);
     check(std::fabs(r.node(108).pos - (-150.53)) < 0.35, "FL arrived 31.5 deg away in one move");
+    // a wheel in the air at its own speed (the chair wave), and what a STOP then does
+    check(r.c->move_corner(0, 5.0f, why, 2.0f) == R::InvalidArgument, "an ordinary corner move above the speed setting is refused");
+    check(r.c->move_corner_free(0, 25.0f, 90.0f, why) == R::InvalidArgument, "free-wheel move at 90 deg/s refused (max 80)");
+    check(r.c->move_corner_free(0, 51.0f, 50.0f, why) == R::OutOfLimits, "free-wheel move past the travel refused like any other");
+    check(r.c->move_corner_free(0, 25.0f, 50.0f, why) == R::Ok, "free-wheel move at 50 deg/s accepted: " + why);
+    {
+      EyouMotor::ProfilePositionConfig p{};
+      r.node(108).get_profile_position_config(p);
+      check(std::fabs(p.velocity_degrees_per_second - 50) < 0.5 && std::fabs(p.deceleration_degrees_per_second_squared - 100) < 1, "its drive runs 50 deg/s with 100 deg/s^2 ramps");
+      std::this_thread::sleep_for(100ms);
+      r.c->stop();
+      check(std::fabs(r.node(108).last_halt_decel - 100) < 1 && std::fabs(r.node(114).last_halt_decel - 60) < 1, "STOP brakes the fast wheel at its own 100 deg/s^2 (not the usual 60), the others at 60");
+      r.node(108).get_profile_position_config(p);
+      check(std::fabs(p.velocity_degrees_per_second - 10) < 0.1, "after the STOP the drive is back on the normal profile");
+      BaseController::GroupMove g;
+      g.corner_s[0] = 20.0f;
+      g.boost = 4.0f;
+      check(r.c->move_group(g, why) == R::InvalidArgument, "a group boosted above 30 deg/s is refused (" + why + ")");
+      g.boost = 1.3f;
+      check(r.c->move_group(g, why) == R::Ok, "a group at 1.3x accepted: " + why);
+      r.node(108).get_profile_position_config(p);
+      check(std::fabs(p.velocity_degrees_per_second - 13) < 0.2, "and runs 1.3x the speed setting");
+      r.run(10000ms);
+    }
     check(r.c->move_corner(1, 31.0f, why) == R::NotCalibrated, "FR refused: direction not confirmed");
   }
 
@@ -372,6 +396,39 @@ int main() {
     bool none_on = true;
     for (auto &mm : r.m) none_on = none_on && !mm.enabled();
     check(none_on, "and every brake engaged again");
+  }
+
+  std::printf("[one motor at a time]\n");
+  {
+    // 2026-12-08: a motor in an error no longer blocks the others; jogs need only the jogged
+    // motor on, and a side past a limit can be jogged back
+    Rig r;
+    r.c->initialize();
+    r.node(111).fault = Fault::NoReply;
+    check(!r.c->release_brakes(), "release all refused: 111 does not answer");
+    check(r.c->release_motor(108, why) == R::Ok && r.node(108).enabled(), "Release one: 108 on (" + why + ")");
+    bool others_off = true;
+    for (auto &mm : r.m) if (mm.node_id() != 108) others_off = others_off && !mm.enabled();
+    check(others_off, "... and only 108");
+    const double p0 = r.node(108).pos;
+    check(r.c->jog(108, 1.0f, why) == R::Ok, "108 jogs with every other brake on (" + why + ")");
+    r.run();
+    check(std::fabs(r.node(108).pos - (p0 + 1.0)) < 0.35 && r.node(108).enabled(), "... it moved 1 deg and holds");
+    check(r.c->jog(110, 1.0f, why) == R::BrakesEngaged && !r.node(110).enabled(), "110 (brake on) does not jog, stays off");
+    check(r.c->release_motor(111, why) != R::Ok && r.node(108).enabled(), "Release one on the silent 111 fails, 108 unaffected");
+    check(r.c->move_corner(0, 29.53f, why) == R::BrakesEngaged, "pose / corner moves still need every brake released");
+    check(r.c->disable(108) && !r.node(108).enabled(), "Off (Engage one) puts 108's brake back on");
+  }
+  {
+    // FL left past its +44 travel (a stall / a dropped command): out further refused, back in allowed
+    Rig r;
+    r.c->initialize();
+    r.node(108).set_raw(-120.0 + (46.0 - 30.53)); // s = 46
+    check(r.c->release_motor(108, why) == R::Ok, "FL at s 46 (past +44): Release one");
+    check(r.c->jog(108, 1.0f, why) == R::OutOfLimits, "jog further out refused (" + why + ")");
+    check(r.c->jog(108, -1.0f, why) == R::Ok, "jog back toward its travel allowed (" + why + ")");
+    r.run();
+    check(r.node(108).pos < -120.0 + (46.0 - 30.53) - 0.6, "... and it moved back");
   }
 
   std::printf("[brake latch]\n");

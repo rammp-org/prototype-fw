@@ -33,6 +33,7 @@ public:
   static constexpr auto kPosePeriod = std::chrono::milliseconds(500); ///< seat pose reads (CAN load)
   static constexpr float kReachedMm = 6.0f;
   static constexpr float kReachedDeg = 2.0f;
+  static constexpr float kMaxJogDeg = 2.0f; ///< SWIVEL_JOG: one press moves the seat no further
 
   struct Point {
     float x{0}, y{0};
@@ -44,6 +45,10 @@ public:
     std::function<std::string(Point)> start_point;
     /// Start the swivel toward `deg`. "" or why not.
     std::function<std::string(float)> start_swivel;
+    /// Rev D, one shots: the swivel's zero = here; the swivel by `deg` from where it is (no zero
+    /// needed). "" or why not.
+    std::function<std::string()> zero_swivel;
+    std::function<std::string(float)> jog_swivel;
     /// Stop the seat and the swivel now.
     std::function<void()> stop;
     /// A seat (5-bar) move / a swivel move is running.
@@ -73,6 +78,35 @@ public:
         return "";
       stop_unlocked("released");
       return "SeatMoveCommand STOP: seat stopped (GO let go)";
+    }
+    if (c.kind == rammp::SeatMoveKind::SWIVEL_ZERO || c.kind == rammp::SeatMoveKind::SWIVEL_JOG) {
+      // one shot per press: the HMI sends it a few times (best-effort link), the first one counts
+      if (have_shot_ && c.seq == shot_seq_ && c.kind == shot_kind_)
+        return "";
+      have_shot_ = true;
+      shot_seq_ = c.seq;
+      shot_kind_ = c.kind;
+      const bool zero = c.kind == rammp::SeatMoveKind::SWIVEL_ZERO;
+      const float deg = c.swivel_ddeg / 10.0f;
+      std::string why;
+      if (move_ == rammp::BaseMoveState::MOVING)
+        return std::string(zero ? "swivel zero" : "swivel jog") + " ignored: a seat move is running";
+      why = hooks_.blocked ? hooks_.blocked() : std::string();
+      if (why.empty() && !zero && (deg == 0.0f || std::fabs(deg) > kMaxJogDeg))
+        why = "JOG TOO LARGE";
+      if (why.empty())
+        why = zero ? (hooks_.zero_swivel ? hooks_.zero_swivel() : "NO SEAT")
+                   : (hooks_.jog_swivel ? hooks_.jog_swivel(deg) : "NO SEAT");
+      kind_ = c.kind;
+      have_seq_ = false; // a later POINT / SWIVEL is a new press whatever its seq
+      reason_ = why;
+      move_ = why.empty() ? rammp::BaseMoveState::IDLE : rammp::BaseMoveState::REFUSED;
+      char what[48];
+      if (zero)
+        std::snprintf(what, sizeof(what), "swivel zero set here");
+      else
+        std::snprintf(what, sizeof(what), "swivel jog %+.1f deg", deg);
+      return std::string("SeatMoveCommand ") + what + (why.empty() ? "" : " refused: " + why);
     }
     if (c.kind != rammp::SeatMoveKind::POINT && c.kind != rammp::SeatMoveKind::SWIVEL)
       return "";
@@ -242,6 +276,9 @@ private:
   Hooks hooks_;
   mutable std::mutex mutex_;
   bool have_seq_{false};
+  bool have_shot_{false}; ///< the last one shot (SWIVEL_ZERO / SWIVEL_JOG) done
+  uint8_t shot_seq_{0};
+  rammp::SeatMoveKind shot_kind_{rammp::SeatMoveKind::STOP};
   uint8_t seq_{0};
   uint8_t status_seq_{0};
   rammp::SeatMoveKind kind_{rammp::SeatMoveKind::STOP};

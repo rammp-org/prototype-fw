@@ -41,6 +41,12 @@ public:
     DriveHooks drive{};  ///< driving (optional)
     /// Optional: run after a console STOP stopped the base (the chair build stops the seat).
     std::function<void()> on_stop{nullptr};
+    /// Optional: the chair wave (wave_runner.hpp). Returns the status word; `err` = a refusal.
+    std::function<uint32_t(uint8_t action, uint8_t waves, std::string &err)> wave{nullptr};
+    /// Optional (the chair build, 2026-12-08): EngageBrakes / ReleaseBrakes with payload 1 switch
+    /// the base's and the seat's drives in the same instant (the chair console's "both" buttons).
+    std::function<bool()> engage_chair{nullptr};
+    std::function<bool(std::string &why)> release_chair{nullptr};
   };
 
   explicit BaseModule(const Config &config);

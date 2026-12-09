@@ -152,9 +152,9 @@ int main() {
     Rig r;
     auto s = r.hold(HOLO, 1);
     check(s.move == Move::Reached, "HOLO first");
-    s = r.hold(FWD, 2, 1500ms); // let go after 1.5 s
+    s = r.hold(FWD, 2, 900ms); // let go after 0.9 s (the sim finishes FWD in ~2 s; keep-alive 600 ms)
     check(s.active, "still moving when the button is let go");
-    r.idle(600ms);
+    r.idle(900ms);
     s = r.runner->status();
     check(s.move == Move::Stopped && s.reason.find("released") != std::string::npos, "released: STOPPED (" + s.reason + ")");
     r.idle(1500ms);

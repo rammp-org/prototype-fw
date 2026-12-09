@@ -584,6 +584,16 @@ BaseController::Result BaseController::check(Side side, const SidePose &pose,
 }
 
 bool BaseController::prepare_to_move(size_t i) {
+  if (!torque_ready(i))
+    return false;
+  auto &m = config_.motors[i];
+  uint16_t sw = 0;
+  if (m.get_statusword(sw) && is_enabled(sw))
+    return true;
+  return m.enable_drive(); // profile position, target = actual: no jump
+}
+
+bool BaseController::torque_ready(size_t i) {
   auto &m = config_.motors[i];
   const uint16_t limit = torque_limit_.load();
   if (limit == 0 || limit > config_.max_torque_permille || !configured_[i]) {
@@ -601,10 +611,7 @@ bool BaseController::prepare_to_move(size_t i) {
       return false;
     }
   }
-  uint16_t sw = 0;
-  if (m.get_statusword(sw) && is_enabled(sw))
-    return true;
-  return m.enable_drive(); // profile position, target = actual: no jump
+  return true;
 }
 
 bool BaseController::verify_profile(size_t i, double speed_scale) {
@@ -639,16 +646,19 @@ bool BaseController::verify_profile(size_t i, double speed_scale) {
   return false;
 }
 
-bool BaseController::start_move(size_t i, double target_raw, double current_raw, double speed_scale) {
+bool BaseController::start_move(size_t i, double target_raw, double current_raw, double speed_scale,
+                                bool single_motor) {
   auto &m = config_.motors[i];
-  if (brakes_latched_) {
+  // a single-motor jog may run with the other brakes on (the caller checked this motor is on)
+  if (brakes_latched_ && !single_motor) {
     logger_.error("{}: brakes engaged, move refused (Release brakes first)", kMotors[i].name);
     return false;
   }
   // a 5-bar move runs both cranks on scaled profiles so they start and arrive together (the
   // crank angles then move along a straight line, the path the console checked). Everything
   // else runs at the full profile.
-  speed_scale = std::clamp(speed_scale, kMinSpeedScale, 1.0);
+  // above 1 only from move_corner_free (a wheel in the air) and a group's boost, both checked there
+  speed_scale = std::clamp(speed_scale, kMinSpeedScale, std::max(1.0, static_cast<double>(kFreeCornerMaxDegS) / speed_deg_s_));
   if (!verify_profile(i, speed_scale))
     return false;
   if (!prepare_to_move(i) || !m.move_absolute(static_cast<float>(target_raw), true)) {
@@ -687,12 +697,20 @@ BaseController::Result BaseController::jog(uint8_t node, float raw_deg, std::str
     why = "node 107..114 and 0 < |deg| <= 3";
     return Result::InvalidArgument;
   }
-  if (brakes_latched_)
-    return Result::BrakesEngaged;
   if (level_)
     return Result::Busy;
   if (watch_[*i].active)
     return Result::Busy;
+  // This motor must be on (2026-12-08: per motor, not "every brake released"): a jog only needs
+  // the motor that moves, so one motor in a fault, or braked, does not block jogging the others
+  // (Release one / Release brakes). The geometry check below still covers the whole side.
+  {
+    uint16_t sw = 0;
+    if (!config_.motors[*i].get_statusword(sw) || !is_enabled(sw)) {
+      why = "this motor's brake is on: release it (Release brakes, or Release one in its card)";
+      return Result::BrakesEngaged;
+    }
+  }
   const auto raw = read_raw(*i);
   if (!raw) {
     why = "position unreadable";
@@ -762,22 +780,65 @@ BaseController::Result BaseController::jog(uint8_t node, float raw_deg, std::str
     for (size_t u = 0; u < n_unknown; ++u) (kMotors[unknown[u].first].rear ? mv.rear : mv.front) = true;
     refused = check_command(p, mv);
   }
-  if (refused) {
+  // Recovery (2026-12-08): a side already past a limit (a stall, a dropped command) refuses
+  // every jog of the part that is out - even one that brings it back - and the chair is stuck.
+  // So a jog of a part the check refuses is still allowed when the side is ALREADY refused
+  // before it and the jog makes the violation strictly smaller (violation = the smallest slack,
+  // deg / mm, at which check_side passes). Only with every corner's direction confirmed.
+  bool recovery = false;
+  if (refused && n_unknown == 0) {
+    const auto violation = [](const SidePose &p) {
+      if (!check_side(p, 0.0))
+        return 0.0;
+      double lo = 0.0, hi = 30.0;
+      if (check_side(p, 0.0, hi, hi))
+        return 1e9; // not a slack-type limit (over centre, assembly): never "better"
+      for (int k = 0; k < 24; ++k) {
+        const double m = 0.5 * (lo + hi);
+        (check_side(p, 0.0, m, m) ? lo : hi) = m;
+      }
+      return hi;
+    };
+    const double before = violation(*side), now_after = violation(after);
+    if (before > 0.0 && before < 1e9 && now_after < before - 0.05) {
+      recovery = true;
+      logger_.warn("RECOVERY jog {} ({}) by {:+.2f} deg: side past a limit by {:.2f}, after {:.2f} ({})",
+                   mm.name, node, raw_deg, before, now_after, *refused);
+    }
+  }
+  if (refused && !recovery) {
     why = std::string(*refused);
     return Result::OutOfLimits;
   }
   logger_.info("JOG {} ({}) by {:+.2f} deg raw", mm.name, node, raw_deg);
-  return start_move(*i, *raw + raw_deg, *raw) ? Result::Ok : Result::ActuatorFailed;
+  return start_move(*i, *raw + raw_deg, *raw, 1.0, true) ? Result::Ok : Result::ActuatorFailed;
 }
 
 BaseController::Result BaseController::move_corner(uint8_t corner_index, float s,
                                                    std::string &why, float speed_scale) {
   std::lock_guard lock(mutex_);
+  if (!(speed_scale > 0.0f && speed_scale <= 1.0f))
+    return Result::InvalidArgument;
+  return move_corner_unlocked(corner_index, s, why, speed_scale);
+}
+
+BaseController::Result BaseController::move_corner_free(uint8_t corner_index, float s, float deg_s,
+                                                        std::string &why) {
+  std::lock_guard lock(mutex_);
+  if (!std::isfinite(deg_s) || deg_s <= 0.0f || deg_s > kFreeCornerMaxDegS) {
+    why = "free-wheel speed must be within (0, 80] deg/s";
+    return Result::InvalidArgument;
+  }
+  return move_corner_unlocked(corner_index, s, why, deg_s / speed_deg_s_);
+}
+
+BaseController::Result BaseController::move_corner_unlocked(uint8_t corner_index, float s,
+                                                            std::string &why, float speed_scale) {
   if (drive_lock_) {
     why = "drive mode is on: switch driving off first";
     return Result::Busy;
   }
-  if (corner_index > 3 || !std::isfinite(s) || !(speed_scale > 0.0f && speed_scale <= 1.0f))
+  if (corner_index > 3 || !std::isfinite(s) || !(speed_scale > 0.0f))
     return Result::InvalidArgument;
   const size_t i = corner_motor(corner_index);
   if (cal_.corner_sign[i] == 0) {
@@ -880,6 +941,10 @@ BaseController::Result BaseController::move_group(const GroupMove &g, std::strin
     return Result::BrakesEngaged;
   if (level_)
     return Result::Busy;
+  if (!(g.boost >= 1.0f) || (g.boost > 1.0f && speed_deg_s_ * g.boost > kBoostMaxDegS + 1e-3f)) {
+    why = "group boost above 30 deg/s";
+    return Result::InvalidArgument;
+  }
   // the motors each target moves, and every argument checked before anything else
   struct One {
     size_t i;
@@ -968,7 +1033,7 @@ BaseController::Result BaseController::move_group(const GroupMove &g, std::strin
     const auto d = raw_delta_for(o.i, o.target_model - *model[o.i], cal_);
     if (!d)
       return Result::ActuatorFailed;
-    go.push_back({o.i, *raw, *raw + *d, o.scale});
+    go.push_back({o.i, *raw, *raw + *d, o.scale * g.boost});
   }
   for (size_t sd = 0; sd < 2; ++sd) { // the two cranks of one 5-bar: the longer runs at the scale
     if (!g.mid[sd])
@@ -1137,6 +1202,11 @@ bool BaseController::stop() {
 
 bool BaseController::stop_unlocked(const char *why) {
   level_.reset();
+  // a move faster than the usual ones (a free wheel waving) must stop at least as hard as its own
+  // profile brakes, or a STOP near the end of its travel would carry it past its target
+  std::array<float, kMotorCount> decel{};
+  for (size_t i = 0; i < kMotors.size(); ++i)
+    decel[i] = std::max(kStopDecelDegS2, watch_[i].active ? static_cast<float>(watch_[i].a) : 0.0f);
   for (auto &w : watch_)
     w = {}; // after a STOP nothing is watched: the halt itself makes the new hold point
   if (config_.can_bus)
@@ -1146,7 +1216,7 @@ bool BaseController::stop_unlocked(const char *why) {
     uint16_t sw = 0;
     enabled[i] = config_.motors[i].get_statusword(sw, 50) && is_enabled(sw);
     if (enabled[i])
-      config_.motors[i].request_halt(kStopDecelDegS2); // all start decelerating now
+      config_.motors[i].request_halt(decel[i]); // all start decelerating now
   }
   bool all_ok = true;
   for (size_t i = 0; i < kMotors.size(); ++i) {
@@ -1168,52 +1238,129 @@ bool BaseController::stop_unlocked(const char *why) {
   return all_ok;
 }
 
+std::array<EyouMotor *, kMotorCount> BaseController::motor_ptrs() const {
+  std::array<EyouMotor *, kMotorCount> p{};
+  for (size_t i = 0; i < kMotors.size(); ++i)
+    p[i] = &config_.motors[i];
+  return p;
+}
+
+// Every drive on / off in the same instant (EyouMotor::*_together, 2026-12-08): before, one
+// motor at a time, each waited for, so the brakes went on and came off in series.
 bool BaseController::disable_all() {
   brakes_latched_ = true; // every drive off = brakes engaged: Release brakes before moving again
   std::lock_guard lock(mutex_);
   for (auto &w : watch_)
     w = {};
-  bool ok = true;
-  for (size_t i = 0; i < kMotors.size(); ++i)
-    ok = config_.motors[i].disable_drive(300) && ok;
+  const auto motors = motor_ptrs();
+  const bool ok = EyouMotor::disable_together(motors, 300);
   logger_.warn("all drives disabled: {}", ok ? "ok" : "some did not confirm");
   return ok;
 }
 
-bool BaseController::engage_brakes() {
+bool BaseController::engage_prepare() {
   std::lock_guard lock(mutex_);
-  brakes_latched_ = true;          // nothing moves until Release brakes
-  stop_unlocked("engage brakes"); // halt anything moving first
-  bool ok = true;
-  for (size_t i = 0; i < kMotors.size(); ++i)
-    ok = config_.motors[i].disable_drive(300) && ok;
+  brakes_latched_ = true;                          // nothing moves until Release brakes
+  const bool ok = stop_unlocked("engage brakes"); // halt anything moving first
   for (auto &w : watch_)
     w = {};
-  logger_.warn("BRAKES ENGAGED: every drive off: {}", ok ? "ok" : "some did not confirm - cut power");
   return ok;
 }
 
-bool BaseController::release_brakes() {
-  std::lock_guard lock(mutex_);
-  bool ok = true;
-  for (size_t i = 0; i < kMotors.size() && ok; ++i) {
-    const auto raw = read_raw(i);
-    ok = raw && prepare_to_move(i);
-    if (ok)
-      watch_[i] = {.active = false, .holding = true, .start_raw = *raw, .target_raw = *raw};
+void BaseController::engage_done(bool ok) {
+  logger_.warn("BRAKES ENGAGED: every drive off: {}", ok ? "ok" : "some did not confirm - cut power");
+}
+
+bool BaseController::engage_brakes() {
+  engage_prepare();
+  bool ok = false;
+  {
+    std::lock_guard lock(mutex_);
+    const auto motors = motor_ptrs();
+    ok = EyouMotor::disable_together(motors, 300);
   }
+  engage_done(ok);
+  return ok;
+}
+
+bool BaseController::release_prepare() {
+  std::lock_guard lock(mutex_);
+  for (size_t i = 0; i < kMotors.size(); ++i) {
+    const auto raw = read_raw(i);
+    if (!raw || !torque_ready(i)) {
+      logger_.error("release brakes refused: {} {}", kMotors[i].name,
+                    raw ? "torque limit not confirmed" : "did not answer");
+      return false;
+    }
+    release_raw_[i] = *raw;
+  }
+  return true;
+}
+
+void BaseController::release_done(bool ok) {
+  std::lock_guard lock(mutex_);
   if (!ok) {
     brakes_latched_ = true;
-    logger_.error("release brakes failed on a motor: engaging every brake again");
-    for (size_t i = 0; i < kMotors.size(); ++i)
-      config_.motors[i].disable_drive(300);
     for (auto &w : watch_)
       w = {};
-    return false;
+    logger_.error("release brakes failed on a motor: every brake engaged again");
+    return;
   }
+  for (size_t i = 0; i < kMotors.size(); ++i)
+    watch_[i] = {.active = false, .holding = true, .start_raw = release_raw_[i], .target_raw = release_raw_[i]};
   brakes_latched_ = false;
   logger_.warn("BRAKES RELEASED: every drive on, holding at {} permille", torque_limit_.load());
-  return true;
+}
+
+bool BaseController::release_brakes() {
+  if (!release_prepare()) {
+    release_done(false);
+    return false;
+  }
+  bool ok = false;
+  {
+    std::lock_guard lock(mutex_);
+    const auto motors = motor_ptrs();
+    ok = EyouMotor::enable_together(motors, 1000);
+    if (!ok)
+      EyouMotor::disable_together(motors, 300); // all or nothing
+  }
+  release_done(ok);
+  return ok;
+}
+
+BaseController::Result BaseController::release_motor(uint8_t node, std::string &why) {
+  std::lock_guard lock(mutex_);
+  why.clear();
+  if (drive_lock_) {
+    why = "drive mode is on: switch driving off first";
+    return Result::Busy;
+  }
+  const auto i = motor_index(node);
+  if (!i) {
+    why = "node 107..114";
+    return Result::InvalidArgument;
+  }
+  if (level_ || watch_[*i].active)
+    return Result::Busy;
+  const auto raw = read_raw(*i);
+  if (!raw) {
+    why = "position unreadable";
+    return Result::ActuatorFailed;
+  }
+  if (!torque_ready(*i)) {
+    why = "torque limit not confirmed on this motor";
+    return Result::ActuatorFailed;
+  }
+  if (!config_.motors[*i].enable_drive()) { // profile position, target = actual: no jump
+    config_.motors[*i].disable_drive(300);
+    why = "did not switch on (see the log); its brake is on";
+    return Result::ActuatorFailed;
+  }
+  watch_[*i] = {.active = false, .holding = true, .start_raw = *raw, .target_raw = *raw};
+  logger_.warn("RELEASE {} ({}) only: on, holding at {:.2f} raw ({} permille); the others unchanged",
+               kMotors[*i].name, node, *raw, torque_limit_.load());
+  return Result::Ok;
 }
 
 bool BaseController::disable(uint8_t node) {

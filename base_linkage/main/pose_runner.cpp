@@ -451,7 +451,13 @@ void PoseRunner::tick() {
     steps_ = std::move(*got);
     step_ = 0;
     phase_ = Phase::Run;
+    // Starting a step blocks (arming 8 drives, ~1 s) with the mutex held, so request() cannot
+    // come in meanwhile: that time does not count as silence (2026-12-08: a level move was
+    // stopped by "keep-alive lost" 0.4 s after it started). Only the blocked time is credited,
+    // so a button already released still stops the move.
+    const auto step_t0 = Clock::now();
     start_step(now);
+    last_request_ = std::min(Clock::now(), last_request_ + (Clock::now() - step_t0));
     return;
   }
 
@@ -482,7 +488,13 @@ void PoseRunner::tick() {
   if (arrived && !live.moving) {
     ++step_;
     progress_ = static_cast<uint8_t>(100 * step_ / steps_.size());
+    // Starting a step blocks (arming 8 drives, ~1 s) with the mutex held, so request() cannot
+    // come in meanwhile: that time does not count as silence (2026-12-08: a level move was
+    // stopped by "keep-alive lost" 0.4 s after it started). Only the blocked time is credited,
+    // so a button already released still stops the move.
+    const auto step_t0 = Clock::now();
     start_step(live);
+    last_request_ = std::min(Clock::now(), last_request_ + (Clock::now() - step_t0));
     return;
   }
   if (!live.moving && age > (s.stage ? kStartGrace : kLevelStartGrace)) {

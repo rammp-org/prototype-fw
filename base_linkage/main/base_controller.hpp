@@ -144,6 +144,12 @@ public:
   /// Corner index 0 FL, 1 FR, 2 RL, 3 RR; s = slider (deg from CAD, + = wheel up).
   /// speed_scale (0..1] slows the move so several linkages started together arrive together
   Result move_corner(uint8_t corner_index, float s, std::string &why, float speed_scale = 1.0f);
+  /// The same move at its own speed (deg/s, up to kFreeCornerMaxDegS; acceleration scales with it),
+  /// for a corner whose wheel is OFF the floor and carries nothing (the chair wave). The caller
+  /// answers for that; every limit check and the watchdog are the same. A STOP brakes it at least
+  /// as hard as its own profile.
+  Result move_corner_free(uint8_t corner_index, float s, float deg_s, std::string &why);
+  static constexpr float kFreeCornerMaxDegS = 80.0f;
   Result move_mid(Side side, float a1, float a2, std::string &why, float speed_scale = 1.0f);
   /// Several linkages started together (pose runner, 2026-12-02): every target is applied to
   /// its side FIRST and the whole side is checked with check_command (as move_corner / move_mid
@@ -156,7 +162,9 @@ public:
     std::array<float, 4> corner_scale{1, 1, 1, 1};
     std::array<std::optional<std::array<float, 2>>, 2> mid{};      ///< left, right: a1, a2
     std::array<float, 2> mid_scale{1, 1};
+    float boost{1.0f}; ///< >= 1: the whole group this much faster than the speed setting (to kBoostMaxDegS)
   };
+  static constexpr float kBoostMaxDegS = 30.0f; ///< loaded linkages: a boosted group no faster than this
   Result move_group(const GroupMove &g, std::string &why);
   /// Check a whole side without moving (console preview / CLI).
   Result check(Side side, const SidePose &pose, std::string &why) const;
@@ -193,7 +201,24 @@ public:
   /// confirmed torque limit; each one watched for drift. All or nothing: if any motor
   /// fails, the brakes are engaged again on every motor.
   bool release_brakes();
+  /// The same in halves, so the chair (main.cpp) can switch the base's and the seat's drives
+  /// in the same instant (EyouMotor::disable_together / enable_together over both):
+  /// engage_prepare: latch the brakes, STOP (to rest, holding); then every drive off; then
+  /// engage_done(all drives confirmed off). release_prepare: every motor's position and torque
+  /// limit checked, the brakes stay latched (false: do not switch on); then every drive on;
+  /// then release_done(all on) - false latches the brakes (the caller switched them off again).
+  bool engage_prepare();
+  void engage_done(bool ok);
+  bool release_prepare();
+  void release_done(bool ok);
+  /// Every motor, for the group switching above (kMotors order).
+  std::array<EyouMotor *, kMotorCount> motor_ptrs() const;
   bool disable(uint8_t node);
+  /// One motor on, holding where it is, under the confirmed torque limit (a fault is reset on
+  /// the way); the others are left as they are (2026-12-08: to get a stuck pose out one motor at
+  /// a time - a motor in a fault no longer blocks the rest). Pose moves still need every brake
+  /// released (release_brakes); jogs need only the jogged motor on. disable(node) = its brake on.
+  Result release_motor(uint8_t node, std::string &why);
   bool reset_fault();
 
   /// Record a corner's direction (+1 / -1, 0 = clear) from the jog test and save it on
@@ -237,7 +262,11 @@ private:
   std::optional<SidePose> side_pose_from(Side side, const std::array<std::optional<double>, kMotorCount> &model) const;
   std::array<std::optional<double>, kMotorCount> read_models();
   bool prepare_to_move(size_t i);
-  bool start_move(size_t i, double target_raw, double current_raw, double speed_scale = 1.0);
+  /// prepare_to_move's checks without the enable: the torque limit confirmed on the drive.
+  bool torque_ready(size_t i);
+  std::array<double, kMotorCount> release_raw_{}; ///< release_prepare's positions (hold points)
+  bool start_move(size_t i, double target_raw, double current_raw, double speed_scale = 1.0,
+                  bool single_motor = false);
   bool stop_unlocked(const char *why);
   static size_t corner_motor(uint8_t corner_index);
 
@@ -258,6 +287,7 @@ private:
   std::atomic<bool> drive_lock_{false};
   float speed_deg_s_{NAN}; ///< current move speed (set at construction from the profile)
   bool verify_profile(size_t i, double speed_scale);
+  Result move_corner_unlocked(uint8_t corner_index, float s, std::string &why, float speed_scale);
   /// A running level move (see move_level()).
   struct LevelGuard {
     double allowed{0}; ///< spread (mm) that STOPs it

@@ -44,3 +44,7 @@ fi
 # preset poses on the simulated robot: hold, release part way, press again, refusals (~1 min)
 "$CXX" "${flags[@]}" -O2 -I sim -o "$out/pose_sim" pose_sim_test.cpp ../main/pose_runner.cpp ../main/base_controller.cpp
 "$out/pose_sim" | grep -v '^  ok'
+# the chair wave: the stance against the firmware's own limits, and the runner's stages, pause,
+# refusals, stops and Back to HOME on a fake base (~15 s)
+"$CXX" "${flags[@]}" -O2 -o "$out/wave" wave_host_test.cpp -pthread
+"$out/wave" | grep -v '^  ok'

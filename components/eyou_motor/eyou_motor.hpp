@@ -88,6 +88,21 @@ public:
   bool disable_drive(uint32_t timeout_ms = 1000);
   // Clear a DS402 fault via a controlword rising edge.
   bool reset_fault(uint32_t timeout_ms = 1000);
+  // Group switching (2026-12-08): several drives' brakes go on / come off at the SAME instant.
+  // The controlword frames go out back to back (one CAN frame each, ~0.2 ms at 1 Mbit/s) and
+  // only then is each drive confirmed, instead of one drive at a time with a wait for each.
+  // disable_together: every drive to Ready to Switch On (power stage off, brake on), as
+  //   disable_drive. A drive that did not take its frame gets disable_drive's own sequence.
+  //   true only if every drive confirmed.
+  // enable_together: every drive prepared first (NMT start, profile position, target = actual,
+  //   a fault reset) with nothing switching on, then the DS402 steps (Shutdown, Switch On,
+  //   Enable Operation) each sent to every drive back to back and confirmed before the next.
+  //   Drives already Operation Enabled stay so. false if any drive did not get there: the
+  //   caller switches them all off again (a coupled pair is never left half energized).
+  // nullptr entries are skipped. At most kGroupMax drives.
+  static constexpr size_t kGroupMax = 16;
+  static bool disable_together(std::span<EyouMotor *const> motors, uint32_t timeout_ms = 300);
+  static bool enable_together(std::span<EyouMotor *const> motors, uint32_t timeout_ms = 1000);
   // Read the actual position (degrees), relative to the software zero if set.
   bool get_position(float &position_degrees, uint32_t timeout_ms = 100);
   // Read the commanded profile-position target (0x607A, degrees), relative to the software zero.
@@ -197,6 +212,8 @@ public:
   float maximum_position_degrees() const;
 
 private:
+  // Write the controlword without waiting for the drive's acknowledgement (group switching).
+  bool send_controlword_nowait(uint16_t controlword);
   bool send_sdo_u8(uint16_t index, uint8_t value, uint8_t subindex = 0, uint32_t timeout_ms = 100);
   bool send_sdo_u16(uint16_t index, uint16_t value, uint8_t subindex = 0,
                     uint32_t timeout_ms = 100);

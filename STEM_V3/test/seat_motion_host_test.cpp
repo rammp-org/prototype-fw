@@ -160,6 +160,58 @@ int main() {
     check(!why.empty(), "velocity streaming refused: not built in");
     check(!rig.c->velocity_loop_stale(), "position streaming: the loop check never stops the heartbeat");
   }
+  // the chair wave's seat tilt: ONE smooth planned move (tilt_move) against the 4 jumps before
+  {
+    rig.c->stop();
+    rig.c->set_stream_mode(stem::StemController::StreamMode::Position);
+    auto back = rig.move(120.0f, 290.0f, chair);
+    check(back.ok, "back at home for the tilt test");
+    const double m1_0 = rig.m[0].raw(), m2_0 = rig.m[2].raw(), seat_0 = rig.m[4].raw();
+    auto stats = [&](const char *name) {
+      auto &s = rig.m[4].samples;
+      double peak = 0, pos = 0, travel = 0; int stops = 0; bool was = false;
+      for (size_t i = 1; i < s.size(); ++i) travel += std::fabs(s[i].vel * (s[i].t - s[i - 1].t));
+      for (size_t i = 1; i < s.size(); ++i) {
+        pos += std::fabs(s[i].vel * (s[i].t - s[i - 1].t));
+        peak = std::max(peak, std::fabs(s[i].vel));
+        const double f = travel > 0 ? pos / travel : 0;
+        const bool mov = std::fabs(s[i].vel) > 0.15;
+        if (was && !mov && f > 0.05 && f < 0.95) ++stops;
+        was = mov;
+      }
+      std::printf("    %s: seat pair peak %.1f deg/s, stops on the way %d, %.1f s\n", name, peak, stops, s.empty() ? 0.0 : s.back().t - s.front().t);
+      return std::pair<double, int>{peak, stops};
+    };
+    // before: four quarter steps, each the drive's own quick jump
+    for (auto &x : rig.m) { x.samples.clear(); x.record = true; }
+    for (float t : {-3.2f, -5.9f, -8.1f, -10.5f}) {
+      rig.c->set_seat_tilt(t, 0.0f);
+      const auto t0 = Clock::now();
+      while (Clock::now() - t0 < std::chrono::milliseconds(1400)) { rig.c->service(); std::this_thread::sleep_for(std::chrono::milliseconds(100)); }
+    }
+    for (auto &x : rig.m) x.record = false;
+    const auto old_way = stats("4 steps (before)");
+    rig.c->set_seat_tilt(0.0f, 0.0f);
+    std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+    // now: one move, 10.5 deg in about 6 s
+    for (auto &x : rig.m) { x.samples.clear(); x.record = true; }
+    const auto r = rig.c->tilt_move(-10.5f, 1.75f);
+    check(r == stem::StemController::Result::Ok, "tilt_move accepted at home");
+    const auto t0 = Clock::now();
+    while (rig.c->moving() && Clock::now() - t0 < std::chrono::seconds(15)) { rig.c->service(); std::this_thread::sleep_for(std::chrono::microseconds(static_cast<int>(chair() * 1e6))); }
+    const double secs = std::chrono::duration<double>(Clock::now() - t0).count();
+    for (auto &x : rig.m) x.record = false;
+    const auto one = stats("one move (now)");
+    check(!rig.c->moving() && secs > 5.0 && secs < 9.0, "tilt_move: done in about the time asked for (6 s)");
+    check(std::fabs(rig.m[4].raw() - (seat_0 - 10.5)) < 0.2, "tilt_move: the seat pair ends 10.5 deg from level");
+    check(std::fabs(rig.m[0].raw() - m1_0) < 0.1 && std::fabs(rig.m[2].raw() - m2_0) < 0.1, "tilt_move: M1 and M2 do not move (the seat stays where it is)");
+    check(one.second == 0 && one.first < 3.0, "tilt_move: no stop on the way, never faster than 3 deg/s");
+    check(old_way.second >= 2 && old_way.first > 2.0 * one.first, "the 4 steps it replaces: stops between them and far higher peaks");
+    check(std::fabs(rig.c->seat_tilt() + 10.5f) < 1e-3, "the controller knows the new tilt");
+    check(rig.c->tilt_move(0.0f, 1.75f) == stem::StemController::Result::Ok, "and back");
+    while (rig.c->moving()) { rig.c->service(); std::this_thread::sleep_for(std::chrono::milliseconds(100)); }
+    check(std::fabs(rig.m[4].raw() - seat_0) < 0.2, "level again");
+  }
   if (failures == 0) std::printf("seat motion host test: all checks passed\n");
   return failures == 0 ? 0 : 1;
 }

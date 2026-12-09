@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <limits>
 #include <mutex>
+#include <span>
 #include <thread>
 #include <vector>
 
@@ -52,6 +53,17 @@ public:
   }
   bool enable_drive(uint32_t = 1000) { std::lock_guard l(m_); if (!enabled_) { target_ = pos_; vel_ = 0; } enabled_ = true; halted_ = false; return true; }
   bool disable_drive(uint32_t = 1000) { std::lock_guard l(m_); enabled_ = false; vel_ = 0; return true; }
+  // EyouMotor::disable_together / enable_together (group switching, 2026-12-08): the sim
+  // switches each drive in turn
+  static bool disable_together(std::span<EyouMotor *const> ms, uint32_t t = 300) {
+    bool ok = true;
+    for (EyouMotor *m : ms) if (m) ok = m->disable_drive(t) && ok;
+    return ok;
+  }
+  static bool enable_together(std::span<EyouMotor *const> ms, uint32_t t = 1000) {
+    for (EyouMotor *m : ms) if (m && !m->enable_drive(t)) return false;
+    return true;
+  }
   bool halt(uint32_t = 2000) {
     { std::lock_guard l(m_); halted_ = true; }
     for (int i = 0; i < 400; ++i) { if (std::fabs(speed()) < 1e-3) break; std::this_thread::sleep_for(std::chrono::milliseconds(5)); }

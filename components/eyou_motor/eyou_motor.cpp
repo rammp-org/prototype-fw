@@ -8,6 +8,7 @@
 #include "freertos/task.h"
 
 #include "esp_log.h"
+#include "esp_rom_sys.h" // esp_rom_delay_us (group frame retries)
 #include "nvs.hpp"
 
 namespace {
@@ -335,6 +336,142 @@ bool EyouMotor::disable_drive(uint32_t timeout_ms) {
 bool EyouMotor::reset_fault(uint32_t timeout_ms) {
   std::lock_guard<std::mutex> lock(transaction_mutex_);
   return reset_fault_unlocked(timeout_ms);
+}
+
+bool EyouMotor::send_controlword_nowait(uint16_t controlword) {
+  std::lock_guard<std::mutex> lock(transaction_mutex_);
+  if (receive_queue_ == nullptr) {
+    return false;
+  }
+  EyouCanFrame stale{};
+  while (xQueueReceive(receive_queue_, &stale, 0) == pdTRUE) {
+  }
+  // SDO download 0x6040:00, 2 bytes. The acknowledgement is left in the queue (the next
+  // transaction drops it); wait_for_ds402_state confirms the state itself.
+  const std::array<uint8_t, 8> data{0x2B,
+                                    static_cast<uint8_t>(kControlwordIndex),
+                                    static_cast<uint8_t>(kControlwordIndex >> 8),
+                                    0x00,
+                                    static_cast<uint8_t>(controlword),
+                                    static_cast<uint8_t>(controlword >> 8),
+                                    0x00,
+                                    0x00};
+  // A group burst (14 frames) is bigger than the TWAI TX queue (8 + 1 on the wire), and
+  // CanBus::send's 3 ms wait for space is 0 ticks at CONFIG_FREERTOS_HZ=100, so the 10th frame
+  // on found the queue full and was dropped (2026-12-08, first chair test: the release was -
+  // correctly - refused). A frame leaves every ~130 us at 1 Mbit/s: try again every 150 us,
+  // busy-waiting (a tick would be 10 ms), for up to ~30 ms.
+  // Non-blocking tries (a full queue is expected here: no warning each time); the last one
+  // logs if it still fails.
+  constexpr int kSendTries = 200;
+  constexpr uint32_t kRetryUs = 150;
+  EyouCanFrame frame{};
+  frame.id = 0x600 + node_id_;
+  frame.dlc = 8;
+  std::copy(data.begin(), data.end(), frame.data.begin());
+  for (int attempt = 0; attempt < kSendTries; ++attempt) {
+    if (bus_.send(frame, attempt == kSendTries - 1)) {
+      return true;
+    }
+    esp_rom_delay_us(kRetryUs);
+  }
+  return false;
+}
+
+bool EyouMotor::disable_together(std::span<EyouMotor *const> motors, uint32_t timeout_ms) {
+  if (motors.size() > kGroupMax) {
+    return false;
+  }
+  // 1. Shutdown to every drive, back to back: each switches off (brake on) as its frame lands.
+  std::array<bool, kGroupMax> sent{};
+  for (size_t i = 0; i < motors.size(); ++i) {
+    sent[i] = motors[i] != nullptr && motors[i]->send_controlword_nowait(kControlwordShutdown);
+  }
+  // 2. Confirm each (the brakes are already on). A frame that did not go out: the old way.
+  bool all_ok = true;
+  for (size_t i = 0; i < motors.size(); ++i) {
+    EyouMotor *m = motors[i];
+    if (m == nullptr) {
+      continue;
+    }
+    std::lock_guard<std::mutex> lock(m->transaction_mutex_);
+    bool ok = sent[i] && m->wait_for_ds402_state(0x0021, timeout_ms);
+    if (!ok) {
+      m->logger_.warn("group disable: node {} not confirmed, switching it off on its own",
+                      m->node_id_);
+      ok = m->send_sdo_u16(kControlwordIndex, kControlwordShutdown) &&
+           m->wait_for_ds402_state(0x0021, timeout_ms);
+    }
+    all_ok = ok && all_ok;
+  }
+  return all_ok;
+}
+
+bool EyouMotor::enable_together(std::span<EyouMotor *const> motors, uint32_t timeout_ms) {
+  if (motors.size() > kGroupMax) {
+    return false;
+  }
+  const size_t n = motors.size();
+  constexpr uint16_t kSkip = 0xFFFF;
+  std::array<uint16_t, kGroupMax> state{}; // DS402 state (statusword & 0x6F)
+  // 1. Every drive ready, nothing switching on yet: NMT start, profile position, target =
+  //    actual (no jump when it enables), a fault reset (lands in Switch On Disabled).
+  for (size_t i = 0; i < n; ++i) {
+    EyouMotor *m = motors[i];
+    if (m == nullptr) {
+      state[i] = kSkip;
+      continue;
+    }
+    std::lock_guard<std::mutex> lock(m->transaction_mutex_);
+    uint32_t raw = 0;
+    if (!m->request_sdo_u32(kStatuswordIndex, 0x4B, raw, 100)) {
+      return false;
+    }
+    if ((static_cast<uint16_t>(raw) & 0x006F) == 0x0027) {
+      state[i] = 0x0027; // already on and holding: left alone
+      continue;
+    }
+    if (!m->prepare_profile_position_unlocked(timeout_ms) ||
+        !m->request_sdo_u32(kStatuswordIndex, 0x4B, raw, 100)) {
+      return false;
+    }
+    state[i] = static_cast<uint16_t>(raw) & 0x006F;
+    if ((state[i] & 0x0008) != 0) {
+      m->logger_.warn("group enable: node {} in Fault (statusword 0x{:04X}); resetting it first",
+                      m->node_id_, static_cast<uint16_t>(raw));
+      if (!m->reset_fault_unlocked(timeout_ms) ||
+          !m->request_sdo_u32(kStatuswordIndex, 0x4B, raw, 100)) {
+        return false;
+      }
+      state[i] = static_cast<uint16_t>(raw) & 0x006F;
+    }
+  }
+  // 2. The DS402 steps: each one to every drive that needs it at the same instant, then all
+  //    confirmed before the next step.
+  auto step = [&](auto needs, uint16_t controlword, uint16_t reached) {
+    std::array<bool, kGroupMax> go{};
+    for (size_t i = 0; i < n; ++i) {
+      go[i] = state[i] != kSkip && needs(state[i]);
+      if (go[i] && !motors[i]->send_controlword_nowait(controlword)) {
+        return false;
+      }
+    }
+    for (size_t i = 0; i < n; ++i) {
+      if (!go[i]) {
+        continue;
+      }
+      std::lock_guard<std::mutex> lock(motors[i]->transaction_mutex_);
+      if (!motors[i]->wait_for_ds402_state(reached, timeout_ms)) {
+        return false;
+      }
+      state[i] = reached;
+    }
+    return true;
+  };
+  return step([](uint16_t s) { return s != 0x0021 && s != 0x0023 && s != 0x0027; },
+              kControlwordShutdown, 0x0021) &&
+         step([](uint16_t s) { return s == 0x0021; }, kControlwordSwitchOn, 0x0023) &&
+         step([](uint16_t s) { return s == 0x0023; }, kControlwordEnableOperation, 0x0027);
 }
 
 bool EyouMotor::reset_fault_unlocked(uint32_t timeout_ms) {
@@ -1137,6 +1274,30 @@ bool EyouMotor::request_halt(float deceleration_degrees_per_second_squared) {
   if (degrees_to_profile_units(deceleration_degrees_per_second_squared, deceleration)) {
     send_sdo_u32(kProfileDecelerationIndex, deceleration);
   }
+  // 2026-12-08: do not rely on the halt bit. On the chair a STOP 0.4 s into a level move left
+  // every base drive running on to its target (each halt() below waited its full 2 s, or until
+  // the move was over). So the stop is also a new set-point, the mechanism the streaming uses
+  // and the drives are known to follow: target = where the drive comes to rest from its
+  // present speed at this deceleration, "change set immediately". (Velocity mode: target 0.)
+  send_sdo_u32(kTargetVelocityIndex, 0);
+  uint32_t raw_position = 0;
+  int32_t pulses_per_second = 0;
+  const float decel = std::max(deceleration_degrees_per_second_squared, 1.0f);
+  if (request_sdo_u32(kPositionActualIndex, 0x43, raw_position, 50) &&
+      request_sdo_signed(kVelocityActualIndex, 0, pulses_per_second, 50)) {
+    const float v = pulses_to_degrees(pulses_per_second);
+    const float stop_deg = std::fabs(v) < 0.5f ? 0.0f : std::copysign(v * v / (2.0f * decel), v);
+    int32_t stop_pulses = 0;
+    if (degrees_to_pulses(stop_deg, stop_pulses)) {
+      const int64_t target = static_cast<int64_t>(static_cast<int32_t>(raw_position)) + stop_pulses;
+      constexpr uint16_t kGo = kControlwordEnableOperation | kControlwordImmediate;
+      if (target >= std::numeric_limits<int32_t>::min() && target <= std::numeric_limits<int32_t>::max() &&
+          send_sdo_u32(kTargetPositionIndex, static_cast<uint32_t>(static_cast<int32_t>(target))) &&
+          send_sdo_u16(kControlwordIndex, kGo)) {
+        send_sdo_u16(kControlwordIndex, kGo | kControlwordNewSetpoint);
+      }
+    }
+  }
   return send_sdo_u16(kControlwordIndex, kControlwordEnableOperation | kControlwordHalt);
 }
 
@@ -1161,15 +1322,37 @@ bool EyouMotor::halt(uint32_t timeout_ms) {
   // not resume the interrupted move
   uint32_t raw_position = 0;
   const bool have_position = request_sdo_u32(kPositionActualIndex, 0x43, raw_position, 100);
-  if (have_position) {
-    send_sdo_u32(kTargetPositionIndex, raw_position);
-    // new set-point (absolute, immediate) with the halt bit still raised
-    send_sdo_u16(kControlwordIndex, kControlwordEnableOperation | kControlwordHalt |
-                                        kControlwordNewSetpoint | kControlwordImmediate);
+  // new set-point (absolute, immediate) with the halt bit still raised, and - as every move
+  // does - bit 4 held until the drive acknowledges it (statusword bit 12). (2026-12-08: bit 4
+  // was dropped at once and the result never checked, so a drive that had not taken the new
+  // set-point resumed the interrupted move the moment the halt bit came off: the chair moved
+  // on STOP ALL.)
+  constexpr uint16_t kHalted = kControlwordEnableOperation | kControlwordHalt;
+  bool acknowledged = false;
+  if (have_position && send_sdo_u32(kTargetPositionIndex, raw_position) &&
+      send_sdo_u16(kControlwordIndex, kHalted | kControlwordNewSetpoint | kControlwordImmediate)) {
+    for (int attempt = 0; attempt < 10 && !acknowledged; ++attempt) {
+      uint32_t raw_statusword = 0;
+      if (!request_sdo_u32(kStatuswordIndex, 0x4B, raw_statusword, 100)) {
+        break;
+      }
+      acknowledged = (raw_statusword & 0x1000) != 0;
+      if (!acknowledged) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+      }
+    }
+  }
+  if (!acknowledged) {
+    // Keep the halt bit UP: releasing it would resume the old target. The drive stays halted
+    // and holding; the caller switches it off (brake on) on a false return.
+    send_sdo_u16(kControlwordIndex, kHalted);
+    logger_.error("Halt: new set-point {} - halt bit kept on, drive NOT released",
+                  have_position ? "not acknowledged" : "not written (position unreadable)");
+    return false;
   }
   const bool released = send_sdo_u16(kControlwordIndex, kControlwordEnableOperation);
-  logger_.info("Halted{}", have_position ? "" : " (position not re-targeted)");
-  return have_position && released;
+  logger_.info("Halted");
+  return released;
 }
 
 std::optional<int32_t> EyouMotor::zero_offset_pulses() const {

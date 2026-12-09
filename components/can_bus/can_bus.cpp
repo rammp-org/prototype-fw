@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "esp_rom_sys.h" // esp_rom_delay_us (waiting for TX queue space)
 #include "esp_timer.h"
 
 CanBus::CanBus(gpio_num_t rx_gpio, gpio_num_t tx_gpio)
@@ -224,8 +225,18 @@ bool CanBus::send(const CanFrame &frame, bool wait_for_queue_space) {
   // Never wait on wire completion (twai_node_transmit_wait_all_done): with no
   // bus ACK that would stall for the full timeout on every send. The request /
   // response protocols get their reply through the RX queue instead.
-  const uint32_t enqueue_timeout_ms = wait_for_queue_space ? 3 : 0;
-  const esp_err_t error = twai_node_transmit(node_, &slot.frame, enqueue_timeout_ms);
+  // Waiting for queue space: up to 3 ms, polled. (Until 2026-12-08 this passed 3 ms as
+  // twai_node_transmit's timeout, which the driver turns into RTOS ticks: 0 at
+  // CONFIG_FREERTOS_HZ=100, so a full queue failed at once - two of a 14-drive brake burst were
+  // dropped on the chair.) A frame leaves every ~130 us at 1 Mbit/s.
+  esp_err_t error = twai_node_transmit(node_, &slot.frame, 0);
+  if (error != ESP_OK && wait_for_queue_space) {
+    constexpr int kPolls = 30;        // x 100 us = 3 ms
+    for (int i = 0; i < kPolls && error != ESP_OK; ++i) {
+      esp_rom_delay_us(100);
+      error = twai_node_transmit(node_, &slot.frame, 0);
+    }
+  }
   if (error == ESP_OK) {
     tx_ring_index_ = (tx_ring_index_ + 1) % kTxRingSize;
     return true;

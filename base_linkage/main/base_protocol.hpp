@@ -66,13 +66,18 @@ enum class Msg : uint8_t {
   CheckSide = 0x1B,      ///< u8 side, f32 front_s, f32 a1, f32 a2, f32 rear_s -> Ok(0) | Error(reason)
   SetCornerSign = 0x1C,  ///< u8 node, i8 sign (+1 raw up = wheel up, -1, 0 clear); saved in NVS -> Ok | Error
   EngageBrakes = 0x1E,   ///< no payload: STOP, then every drive off at once (brakes hold) -> Ok | Error
+                         ///< payload u8 1 (2026-12-08): the whole chair, base + seat, in the same instant
   ReleaseBrakes = 0x1F,  ///< no payload: every drive on, holding where it is -> Ok | Error (brakes re-engaged)
+                         ///< payload u8 1 (2026-12-08): the whole chair, base + seat, in the same instant
   SetCornerRef = 0x1D,   ///< u8 node, f32 s at the current pose (normally the calibrated 30.53); saved in NVS -> Ok | Error
   Scan = 0x22,           ///< u8 first, u8 last node: read-only SDO scan -> ScanResult
   WheelSpin = 0x23,      ///< u8 wheel (0 FL 1 FR 2 ML 3 MR 4 RL 5 RR), f32 rpm; refresh within 500 ms -> Ok | Error
   WheelsOff = 0x24,      ///< no payload: every wheel drive off -> Ok | Error
   DriveMode = 0x26,      ///< u8 0 off / 1 holonomic / 2 forward drive / 3 auto -> Ok | Error
   DriveCmd = 0x27,       ///< f32 x (+ right), f32 y (+ forward), f32 twist (+ clockwise), -1..1; refresh < 0.5 s -> (Error only)
+  Wave = 0x29,           ///< u8 action (0 stop, 1 start, 2 ping / status, 3 continue, 4 back to HOME, 5 clear), u8 waves
+                         ///< -> Ok(state | stage << 8 | waves done << 16 | waves << 24) | Error(reason) (2026-12-08)
+  ReleaseOne = 0x28,     ///< u8 node: that motor on, holding; the others unchanged (2026-12-08) -> Ok | Error
   WheelForward = 0x25,   ///< u8 wheel, i8 sign (+1 / -1 = drive sign that rolls forward, saved; 0 = default) -> Ok | Error
   MoveLevel = 0x21,      ///< f32 wheel-bottom y mm (CAD), f32 plane mm/s, f32 middle axle x left, right mm -> Ok | Error
   SetSpeed = 0x20,       ///< f32 deg/s at the output (<= INFO ceiling), every following move -> Ok(centi-deg/s) | Error

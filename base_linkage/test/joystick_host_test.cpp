@@ -173,9 +173,9 @@ int main() {
     check(!pr.status().active, "NONE stops it");
     jp.pose_command({rammp::BasePose::FORWARD, 0, 11});
     pr.tick();
-    std::this_thread::sleep_for(std::chrono::milliseconds(350));
+    std::this_thread::sleep_for(std::chrono::milliseconds(650));
     pr.tick();
-    check(!pr.status().active && pr.status().reason.find("released") != std::string::npos, "no resend for 300 ms: stopped");
+    check(!pr.status().active && pr.status().reason.find("released") != std::string::npos, "no resend for 600 ms (PoseRunner::kKeepAlive): stopped");
     check(jp.base_status().seq != jp.base_status().seq, "BaseStatus seq counts");
     // heights on the wire: HOME = HEIGHT 3, out of range ignored, allowed bits as the runner's
     check(!jp.pose_command({rammp::BasePose::HEIGHT, 12, 12}).empty(), "HEIGHT 12 in ignored (3 .. 9)");
@@ -208,10 +208,14 @@ int main() {
     int stops = 0;
     std::optional<SeatRunner::Point> seat_at = SeatRunner::Point{0, 0};
     std::optional<float> swivel_at = 0.0f;
-    std::string seat_refuses;
+    std::string seat_refuses, zero_refuses;
+    int zeros = 0, jogs = 0;
+    float jogged = 0;
     SeatRunner seat({.blocked = nullptr,
                      .start_point = [&](SeatRunner::Point) { if (seat_refuses.empty()) seat_moving = true; return seat_refuses; },
                      .start_swivel = [&](float) { swivel_moving = true; return std::string(); },
+                     .zero_swivel = [&] { ++zeros; return zero_refuses; },
+                     .jog_swivel = [&](float d) { jogged += d; ++jogs; return std::string(); },
                      .stop = [&] { ++stops; seat_moving = swivel_moving = false; },
                      .point_moving = [&] { return seat_moving; },
                      .swivel_moving = [&] { return swivel_moving; },
@@ -294,6 +298,40 @@ int main() {
     rammp::SeatMoveCommand stop{};
     stop.kind = rammp::SeatMoveKind::STOP;
     check(!seat.command(stop).empty() && !seat.moving() && !swivel_moving, "STOP: stopped now");
+    // Rev D one shots: the swivel jogged and zeroed from the joystick (no zero needed for the jog)
+    rammp::SeatMoveCommand shot{};
+    shot.kind = rammp::SeatMoveKind::SWIVEL_JOG;
+    shot.seq = 20;
+    shot.swivel_ddeg = 10;
+    seat.command(shot);
+    seat.command(shot); // the HMI's repeats of the same press
+    seat.command(shot);
+    check(jogs == 1 && std::fabs(jogged - 1.0f) < 1e-6 && seat.status().move == rammp::BaseMoveState::IDLE && !seat.moving(),
+          "SWIVEL_JOG +1 deg: done once for three sends of one press");
+    shot.seq = 21;
+    shot.swivel_ddeg = -10;
+    seat.command(shot);
+    check(jogs == 2 && std::fabs(jogged) < 1e-6, "a new press jogs again (1 deg right)");
+    shot.seq = 22;
+    shot.swivel_ddeg = 50;
+    seat.command(shot);
+    check(jogs == 2 && seat.status().move == rammp::BaseMoveState::REFUSED, "a jog above 2 deg: REFUSED (" + seat.status().reason + ")");
+    shot.kind = rammp::SeatMoveKind::SWIVEL_ZERO;
+    shot.seq = 23;
+    shot.swivel_ddeg = 0;
+    seat.command(shot);
+    seat.command(shot);
+    check(zeros == 1 && seat.status().move == rammp::BaseMoveState::IDLE, "SWIVEL_ZERO: set once");
+    zero_refuses = "Refused";
+    shot.seq = 24;
+    seat.command(shot);
+    check(zeros == 2 && seat.status().move == rammp::BaseMoveState::REFUSED && seat.status().reason == "Refused", "the swivel's own refusal of a zero is passed on");
+    zero_refuses.clear();
+    sw.seq = 26;
+    seat.command(sw);
+    shot.seq = 27;
+    check(seat.moving() && seat.command(shot).find("ignored") != std::string::npos && zeros == 2 && seat.moving(), "a one shot during a running move: ignored, the move goes on");
+    seat.command(stop);
     // driving (Rev L): a seat move starts while driving, ENABLE does not stop one, DISABLE does
     set_pose(holo);
     jb.drive_command({DriveRequest::ENABLE, rammp::DriveProfile::NORMAL, false});
@@ -323,6 +361,15 @@ int main() {
     sw.seq = 9;
     seat.command(sw);
     check(seat.status().reason == "BRAKES ON", "seat move with the brakes on: REFUSED BRAKES ON");
+    {
+      rammp::SeatMoveCommand z{};
+      z.kind = rammp::SeatMoveKind::SWIVEL_ZERO;
+      z.seq = 90;
+      const int before = zeros;
+      seat.command(z);
+      check(zeros == before && seat.status().move == rammp::BaseMoveState::REFUSED && seat.status().reason == "BRAKES ON",
+            "a swivel zero with the brakes on: REFUSED BRAKES ON");
+    }
     // a release that fails: the reason, the brakes stay on
     check(jb.base_command({rammp::BaseAction::RELEASE_BRAKES, 3}, line) == JoystickLogic::BrakeAction::Release, "release again");
     jb.release_done(false, "drive 108 did not switch on");

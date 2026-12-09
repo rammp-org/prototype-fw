@@ -1,0 +1,135 @@
+{
+  "format": "eyou_stand_calibration v1",
+  "meaning": "zero_offset_pulses = the drive's raw position (0x6064, 52428800 pulses per output turn) at which the arm tip touches the stand plate (an output M4 hole at 12 o'clock). Load it as the software zero (EyouMotor NVS key zero_<node id>) on the board that drives the motor.",
+  "context": "STEM M1/M2 swap: non-F PHU-25H-110 motors 111-114 replacing 101-104. Calibrated on the EYOU stand with eyou_calibration (one-click). All four calibrated 2026-12-04.",
+  "motors": [
+    {
+      "node": 111,
+      "calibrated_at": "2026-12-04T20:25:00Z",
+      "zero_saved_on_stand_board": true,
+      "zero_offset_pulses": -8459337,
+      "zero_offset_deg": -58.0857,
+      "contacts_deg_before_zero": [
+        -117.421,
+        -117.414,
+        -117.414
+      ],
+      "contact_mean_deg_before_zero": -117.416,
+      "spread_deg": 0.007,
+      "start_deg_before_zero": -108.0,
+      "arm_angle_after_deg": 9.42,
+      "baseline_output_nm": -5.18,
+      "noise_output_nm": 0.36,
+      "threshold_output_nm": 2.15,
+      "settings": {
+        "tip_down_direction": -1,
+        "runs": 3,
+        "torque_limit_output_nm": 10,
+        "threshold_output_nm": 2,
+        "approach_dps": 2,
+        "lead_in_deg": 3,
+        "spread_tol_deg": 0.1
+      },
+      "replaces": 101,
+      "new_node_id": 91,
+      "install_angle_deg": 25.22,
+      "note": "first of the four; replaces 101 (M1_Seat secondary) as new id 91; moved to +25.22 deg after zeroing; still id 111 until re-ID with the EYOU tool. Controller-facing summary: stem_m1m2_motor_replacement.json"
+    },
+    {
+      "node": 112,
+      "calibrated_at": "2026-12-04T21:11:52Z",
+      "zero_saved_on_stand_board": true,
+      "zero_offset_pulses": -14884407,
+      "zero_offset_deg": -102.2031,
+      "contacts_deg_before_zero": [
+        82.552,
+        82.558,
+        82.558
+      ],
+      "contact_mean_deg_before_zero": 82.556,
+      "spread_deg": 0.006,
+      "start_deg_before_zero": 97.32,
+      "arm_angle_after_deg": 14.76,
+      "baseline_output_nm": -5.36,
+      "noise_output_nm": 0.42,
+      "threshold_output_nm": 2.5,
+      "settings": {
+        "tip_down_direction": -1,
+        "runs": 3,
+        "torque_limit_output_nm": 10,
+        "threshold_output_nm": 2,
+        "approach_dps": 2,
+        "lead_in_deg": 3,
+        "spread_tol_deg": 0.1
+      },
+      "replaces": 102,
+      "new_node_id": 92,
+      "install_angle_deg": -25.25,
+      "note": "M1_Seat primary; arm removed, moved to -25.25 deg; still id 112 until re-ID"
+    },
+    {
+      "node": 113,
+      "calibrated_at": "2026-12-04T22:12:55Z",
+      "zero_saved_on_stand_board": true,
+      "zero_offset_pulses": -17121462,
+      "zero_offset_deg": -117.5637,
+      "contacts_deg_before_zero": [
+        -117.548,
+        -117.572,
+        -117.572
+      ],
+      "contact_mean_deg_before_zero": -117.564,
+      "spread_deg": 0.024,
+      "start_deg_before_zero": -101.23,
+      "arm_angle_after_deg": 16.33,
+      "baseline_output_nm": -4.57,
+      "noise_output_nm": 0.26,
+      "threshold_output_nm": 2.02,
+      "settings": {
+        "tip_down_direction": -1,
+        "runs": 3,
+        "torque_limit_output_nm": 10,
+        "threshold_output_nm": 2,
+        "approach_dps": 2,
+        "lead_in_deg": 3,
+        "spread_tol_deg": 0.1
+      },
+      "replaces": 103,
+      "new_node_id": 93,
+      "install_angle_deg": -0.22,
+      "note": "M2_Seat secondary; arm removed, moved to -0.22 deg; still id 113 until re-ID. Torque limit was restored as 2937 permille (restore bug, fix not flashed) and reset by hand to 0.25 Nm motor side"
+    },
+    {
+      "node": 114,
+      "calibrated_at": "2026-12-04T22:51:30Z",
+      "zero_saved_on_stand_board": true,
+      "zero_offset_pulses": -9884469,
+      "zero_offset_deg": -67.8713,
+      "contacts_deg_before_zero": [
+        -67.869,
+        -67.873,
+        -67.873
+      ],
+      "contact_mean_deg_before_zero": -67.872,
+      "spread_deg": 0.004,
+      "start_deg_before_zero": -51.94,
+      "arm_angle_after_deg": 15.93,
+      "baseline_output_nm": -5.24,
+      "noise_output_nm": 0.24,
+      "threshold_output_nm": 2.02,
+      "settings": {
+        "tip_down_direction": -1,
+        "runs": 3,
+        "torque_limit_output_nm": 10,
+        "threshold_output_nm": 2,
+        "approach_dps": 2,
+        "lead_in_deg": 3,
+        "spread_tol_deg": 0.1
+      },
+      "replaces": 104,
+      "new_node_id": 94,
+      "install_angle_deg": 0.25,
+      "note": "M2_Seat primary; move to +0.25 deg after zeroing; still id 114 until re-ID"
+    }
+  ]
+}

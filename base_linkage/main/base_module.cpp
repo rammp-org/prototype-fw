@@ -237,15 +237,25 @@ void BaseModule::handle_frame(const espp::stream_frame::Frame &frame, Transport 
       reply_bool(ok, "a drive did not confirm the halt (see the device log)");
     }
     break;
-  case Msg::EngageBrakes:
+  case Msg::EngageBrakes: {
+    // payload 1: the whole chair (base + seat) in the same instant, when the build has a seat
+    const bool chair = payload.size() == 1 && payload[0] == 1 && config_.engage_chair;
     if (config_.drive.off)
       config_.drive.off("Engage brakes (console)");
     if (config_.wheels.off)
       config_.wheels.off();
-    reply_bool(c.engage_brakes(), "a drive did not confirm - cut power if anything moves");
+    reply_bool(chair ? config_.engage_chair() : c.engage_brakes(),
+               "a drive did not confirm - cut power if anything moves");
     break;
+  }
   case Msg::ReleaseBrakes:
-    reply_bool(c.release_brakes(), "a motor could not be enabled under a confirmed torque limit; every brake engaged again");
+    if (payload.size() == 1 && payload[0] == 1 && config_.release_chair) {
+      std::string chair_why;
+      const bool ok = config_.release_chair(chair_why);
+      reply(ok ? Result::Ok : Result::ActuatorFailed, ok ? "" : chair_why);
+    } else {
+      reply_bool(c.release_brakes(), "a motor could not be enabled under a confirmed torque limit; every brake engaged again");
+    }
     break;
   case Msg::DisableAll:
     if (config_.drive.off)
@@ -254,6 +264,29 @@ void BaseModule::handle_frame(const espp::stream_frame::Frame &frame, Transport 
       config_.wheels.off();
     reply_bool(c.disable_all(), "a drive did not confirm");
     break;
+  case Msg::Wave: {
+    const auto action = proto::get_u8_at(payload, 0);
+    if (!action || payload.size() > 2 || !config_.wave) {
+      bad_args("WAVE needs u8 action (and u8 waves); chair build only");
+      break;
+    }
+    std::string err;
+    const uint32_t value = config_.wave(*action, proto::get_u8_at(payload, 1).value_or(3), err);
+    if (err.empty())
+      send(proto::make_ok(request, value));
+    else
+      send(proto::make_error(request, errc_for(Result::Busy), err));
+    break;
+  }
+  case Msg::ReleaseOne: {
+    const auto node = proto::get_u8_at(payload, 0);
+    if (payload.size() != 1 || !node) {
+      bad_args("RELEASE_ONE needs u8 node");
+      break;
+    }
+    reply(c.release_motor(*node, why), why);
+    break;
+  }
   case Msg::Disable: {
     const auto node = proto::get_u8_at(payload, 0);
     if (payload.size() != 1 || !node) {

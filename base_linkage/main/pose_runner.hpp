@@ -79,7 +79,9 @@ public:
     float level_speed_mm_s{20.0f}; ///< plane speed of a height change (the console's default)
   };
 
-  static constexpr auto kKeepAlive = std::chrono::milliseconds(300);
+  /// 600 ms since 2026-12-08 (was 300): the board's tasks wait on each other for up to ~300 ms
+  /// while the drives are polled, and a late request then stopped a move that was still wanted.
+  static constexpr auto kKeepAlive = std::chrono::milliseconds(600);
   static constexpr auto kStartGrace = std::chrono::milliseconds(600);
   static constexpr auto kLevelStartGrace = std::chrono::milliseconds(3000); ///< move_level checks first
   static constexpr auto kReasonHold = std::chrono::seconds(10);

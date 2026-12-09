@@ -102,8 +102,15 @@ select{font:inherit;font-size:12px;padding:2px 4px;border:1px solid var(--panel-
   <div class="card" id="cBase">
     <h2>Base <span class="pill" id="bPose">–</span></h2>
     <h3>Pose (moves all six linkages)</h3>
-    <div class="r"><button data-bpose="home">Home</button><button data-bpose="holonomic">Holonomic</button><button data-bpose="forward">Forward mode</button></div>
+    <div class="r"><button data-bpose="low" title="Plate 3 in off the floor: the joystick's HOME, and where the wave starts">Low 3 in</button><button data-bpose="home" title="Plate 5 in off the floor">Home 5 in</button><button data-bpose="holonomic">Holonomic</button><button data-bpose="forward">Forward mode</button></div>
     <div class="r note" id="bPoseNote"></div>
+    <h3>Wave <span class="pill" id="wvPill">–</span></h3>
+    <div class="r"><button id="wvStart" class="primary" disabled title="From HOME, seat at HOME and EMPTY, flat floor: nose up on both front wheels, pause, then the front-right wheel lifts and waves, and back to HOME. The seat tilts to stay level. Click again to confirm.">Wave</button>
+      <select id="wvN" title="How many waves"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select>
+      <button id="wvGo" disabled title="Only after you have checked BOTH middle wheels are on the floor: the front-right wheel lifts next">Continue</button>
+      <button id="wvHome" disabled title="Bring the chair back down to HOME from where the wave stopped or paused (front-right wheel down first)">Back to HOME</button>
+      <button id="wvClear" disabled title="Forget a stopped wave (after bringing the chair home another way), so poses and driving are allowed again">Clear</button></div>
+    <div class="r note" id="wvNote"></div>
     <h3>Drive</h3>
     <div class="r"><button data-bmode="1">Holonomic</button><button data-bmode="2">Forward</button><button data-bmode="0">Off</button>
       <select id="bScale" title="Stick scale (of the firmware caps)"><option value="0.25">25 %</option><option value="0.5" selected>50 %</option><option value="1">100 %</option></select></div>
@@ -422,6 +429,25 @@ function renderPanel() {
   const poseBlock = !bs || !bs.live || bs.brakes || bs.running || driveOn;
   for (const b of document.querySelectorAll("[data-bpose]")) b.disabled = poseBlock || (bs && bs.pose === b.dataset.bpose);
   setTxt("bPoseNote", !bs ? "" : bs.brakes ? "Brakes on: release them to move." : driveOn ? "Drive mode is on: Off first to change pose." : bs.running ? "Moving: STOP ALL to stop." : "");
+  { // the wave: where it is, and which of its buttons make sense now
+    const w = bs && bs.wave, ws = w ? w.state : "idle";
+    const STAGE = ["", "nose up, seat tilting to stay level", "CHECK: both middle wheels on the floor?", "front-right wheel lifting", "hand up", "waving", "hand down", "wheel back on the floor", "nose down", "front-right wheel coming down first"];
+    const wp = $("wvPill");
+    wp.className = "pill " + (ws === "running" ? "busy" : ws === "paused" ? "busy" : ws === "stopped" || ws === "refused" ? "err" : ws === "done" ? "ok" : "");
+    wp.textContent = !w ? "–" : ws === "running" && w.stage === 5 ? `waving ${Math.min(w.done + 1, w.total)}/${w.total}` : ws;
+    const ready = !!bs && bs.live && !bs.brakes && !bs.running && !driveOn;
+    $("wvStart").disabled = !ready || bs.pose !== "low" || ws === "running" || ws === "paused" || ws === "stopped";
+    $("wvN").disabled = $("wvStart").disabled;
+    $("wvGo").disabled = !ready || ws !== "paused";
+    $("wvHome").disabled = !ready || (ws !== "paused" && ws !== "stopped");
+    $("wvClear").disabled = !bs || !bs.live || (ws !== "stopped" && ws !== "refused" && ws !== "done");
+    setTxt("wvNote", !w ? "" : ws === "paused" ? "Nose is up. Look: are BOTH middle wheels on the floor? Then Continue (the front-right wheel lifts). If not: Back to HOME."
+      : ws === "running" ? STAGE[w.stage] + ". STOP ALL (Esc / Space) stops base and seat."
+      : ws === "stopped" ? "Stopped" + (w.note ? ": " + w.note.replace(/^wave stopped: /, "") : "") + ". Only Back to HOME moves it now (or Clear after you bring it home yourself)."
+      : ws === "refused" || w.note ? (w.note || "refused").replace("not at HOME: pose HOME first", "not at Low 3 in (the joystick's HOME): press Low 3 in first")
+      : ws === "done" ? "Done: back at Low 3 in."
+      : bs && bs.pose !== "low" ? "Needs the base at Low 3 in (the joystick's HOME; not Home 5 in), seat at HOME (tilt 0, facing forward), seat EMPTY, flat floor." : "Seat EMPTY, flat floor, hand on the 48 V. Pauses with the nose up for your check.");
+  }
   for (const b of document.querySelectorAll("[data-bmode]")) {
     const m = +b.dataset.bmode, why = m === 1 ? d && d.holoWhy : m === 2 ? d && d.fwdWhy : "";
     b.disabled = !bs || !bs.live || !d || (m === 0 ? !driveOn : bs.brakes || !!why || (d.mode === m && d.state === 1));
@@ -473,11 +499,22 @@ for (const [app, id, name] of [[BASE, "bBrkBtn", "Base"], [SEAT, "sBrkBtn", "Sea
     if (armed($(id), "Release the " + name.toLowerCase() + " brakes: its drives switch on and hold where they are.")) cmd(app, "release");
   });
 }
+// "both": one command to the base, which switches the base's and the seat's drives in the same
+// instant (2026-12-08); without the base connected, each side on its own as before
+// the wave (the base board runs it; module 8)
+$("wvStart").addEventListener("click", () => { if (armed($("wvStart"), "WAVE: seat EMPTY, flat floor, nobody near the front-right wheel. The chair lifts its nose, then pauses for your check.")) cmd(BASE, "wave", { do: "start", waves: +$("wvN").value }); });
+$("wvGo").addEventListener("click", () => { if (armed($("wvGo"), "CONTINUE: only if BOTH middle wheels are on the floor. The front-right wheel lifts off next; with a middle wheel in the air the chair can tip.")) cmd(BASE, "wave", { do: "continue" }); });
+$("wvHome").addEventListener("click", () => cmd(BASE, "wave", { do: "home" }));
+$("wvClear").addEventListener("click", () => cmd(BASE, "wave", { do: "clear" }));
 $("relBoth").addEventListener("click", () => {
   if (!armed($("relBoth"), "Release the base AND seat brakes: every drive switches on and holds where it is.")) return;
+  if (stOf(BASE)) { cmd(BASE, "releaseAll"); return; }
   for (const app of [BASE, SEAT]) { const st = stOf(app); if (st && st.brakes) cmd(app, "release"); }
 });
-$("engBoth").addEventListener("click", () => { for (const app of [BASE, SEAT]) if (stOf(app)) cmd(app, "engage"); });
+$("engBoth").addEventListener("click", () => {
+  if (stOf(BASE)) { cmd(BASE, "engageAll"); return; }
+  for (const app of [BASE, SEAT]) if (stOf(app)) cmd(app, "engage");
+});
 $("resetFaults").addEventListener("click", () => { for (const app of [BASE, SEAT]) { const st = stOf(app); if (st && st.fault) cmd(app, "resetFault"); } });
 for (const [app, k, inp, btn] of [[BASE, "b", "bTq", "bTqBtn"], [SEAT, "s", "sTq", "sTqBtn"]]) {
   $(inp).addEventListener("input", () => { tqEdited[k] = true; });

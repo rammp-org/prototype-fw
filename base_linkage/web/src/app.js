@@ -223,6 +223,9 @@ function levelPose(dropMm) {
   return {corner: {FL: sH, FR: sH, RL: sH, RR: sH}, mid: {L: [...d], R: [...d]}};
 }
 const HOME = levelPose(HOME_DROP_MM);
+// the joystick's HOME and the wave's start: plate 3 in off the floor (firmware kHomeHeightIn)
+const LOW_DROP_MM = 76.2;
+const LOW = levelPose(LOW_DROP_MM);
 // live pose from telemetry: null entries = unknown (not connected / not calibrated)
 const live = {corner: {FL: null, FR: null, RL: null, RR: null}, mid: {L: null, R: null}, approx: {}};
 // The solid model never follows a slider: it shows the robot. With no reading for a linkage it stays
@@ -415,7 +418,7 @@ function buildPanels() {
         <div class="ik">${sliderRow(`${m.ids[0]} front crank`, `s${k}a`, d1Range[0].toFixed(1), d1Range[1].toFixed(1), 0.5, 0)}
         ${sliderRow(`${m.ids[1]} rear crank`, `s${k}b`, d2Range[0].toFixed(1), d2Range[1].toFixed(1), 0.5, 0)}</div>
         <div class="read mono" id="read${k}"></div>
-        <div class="acts"><button class="primary" id="go${k}" disabled>Go</button><button class="home" id="home${k}" title="${homeTip}">Home</button><span class="sep"></span><button data-off="${m.ids[0]},${m.ids[1]}" disabled>Off</button></div>
+        <div class="acts"><button class="primary" id="go${k}" disabled>Go</button><button class="home" id="home${k}" title="${homeTip}">Home</button><span class="sep"></span><button data-on="${m.ids[0]},${m.ids[1]}" disabled title="Release only this linkage's brake: its drive on, holding where it is; every other motor left as it is (to free a stuck pose one motor at a time, then Jog in the fold)">Release</button><button data-off="${m.ids[0]},${m.ids[1]}" disabled title="This linkage's drive off: its brake on">Off</button></div>
         <div class="note" id="note${k}"></div>
         <details class="more"><summary>Jog</summary>
           <div class="acts"><span class="mono lbl">${m.ids[0]}</span>${jogBtns(m.ids[0])}</div>
@@ -426,7 +429,7 @@ function buildPanels() {
         <div class="live mono" id="live${k}">live: not connected</div>
         ${sliderRow(`${c.id} crank (s)`, `s${k}`, CORNER_MIN_S, CORNER_MAX_S, 0.5, 0)}
         <div class="read mono" id="read${k}"></div>
-        <div class="acts"><button class="primary" id="go${k}" disabled>Go</button><button class="home" id="home${k}" title="${homeTip}">Home</button><span class="sep"></span><button data-off="${c.id}" disabled>Off</button></div>
+        <div class="acts"><button class="primary" id="go${k}" disabled>Go</button><button class="home" id="home${k}" title="${homeTip}">Home</button><span class="sep"></span><button data-on="${c.id}" disabled title="Release only this linkage's brake: its drive on, holding where it is; every other motor left as it is (to free a stuck pose one motor at a time, then Jog in the fold)">Release</button><button data-off="${c.id}" disabled title="This linkage's drive off: its brake on">Off</button></div>
         <div class="note" id="note${k}"></div>
         <details class="more"><summary>Jog · direction · reference <span class="mono" id="dirNow${k}"></span></summary>
           <div class="acts"><span class="mono lbl">jog</span>${jogBtns(c.id)}</div>
@@ -497,6 +500,8 @@ function buildPanels() {
     send(T.SET_CORNER_REF, pack(['u8', node], ['f32', info ? info.sRef : 30.53]));
   }));
   host.querySelectorAll('[data-off]').forEach((b) => b.addEventListener('click', () => b.dataset.off.split(',').forEach((n) => { logLine('tx', 'drive ' + n + ' off'); send(T.DISABLE, u8(+n)); })));
+  // Release one (2026-12-08): this linkage only, the others as they are (a motor in a fault does not block it)
+  host.querySelectorAll('[data-on]').forEach((b) => b.addEventListener('click', () => b.dataset.on.split(',').forEach((n) => { logLine('tx', 'release ' + n + ' only: drive on, holding'); send(T.RELEASE_ONE, u8(+n)); })));
 }
 // ---- slider limits: a slider can never put the target into a limit ----
 // A drag (or a click on the track) asks for a candidate pose. Along the straight line from the current
@@ -601,7 +606,7 @@ function renderPanels(tRes, sRes) {
     $(`refNow${c.key}`).textContent = im ? `ref raw ${fnum(im.ref)}` : '';
     $(`dirNow${c.key}`).textContent = !im ? '' : im.sign === 0 ? 'not confirmed' : (im.sign > 0 ? 'saved: +raw = up' : 'saved: +raw = down');
     $(`go${c.key}`).disabled = !conn || !signed || !!st || busy || !!run || brakesEngaged;
-    if (conn && brakesEngaged) { note.textContent = 'Brakes engaged: Release brakes (top bar) before Go or jog.'; note.className = 'note warn'; }
+    if (conn && brakesEngaged) { note.textContent = 'Brakes engaged: Release brakes (top bar) for Go. To free a stuck linkage alone: Release on its card, then Jog (fold below).'; note.className = 'note warn'; }
     else if (conn && !signed) { note.textContent = 'Direction not confirmed: do the direction test below (Go needs both corners of this side).'; note.className = 'note warn'; }
     else { note.textContent = st || ''; note.className = 'note' + (st ? ' bad' : ''); }
   }
@@ -622,12 +627,14 @@ function renderPanels(tRes, sRes) {
     const cs = cornersOf(m.key), sideOk = live.mid[m.key] && [cs.front, cs.rear].every((c) => live.corner[c.key] !== null && !live.approx[c.key]);
     $(`go${k}`).disabled = !conn || !sideOk || !!st || (r0 && r0.moving) || (r1 && r1.moving) || !!run || brakesEngaged;
     const note = $(`note${k}`);
-    if (conn && brakesEngaged) { note.textContent = 'Brakes engaged: Release brakes (top bar) before Go or jog.'; note.className = 'note warn'; }
+    if (conn && brakesEngaged) { note.textContent = 'Brakes engaged: Release brakes (top bar) for Go. To free a stuck linkage alone: Release on its card, then Jog (fold below).'; note.className = 'note warn'; }
     else if (conn && !sideOk) { note.textContent = 'Go needs both corners on this side confirmed (and the middle zeros in NVS).'; note.className = 'note warn'; }
     else { note.textContent = st || ''; note.className = 'note' + (st ? ' bad' : ''); }
   }
-  document.querySelectorAll('[data-off],[data-sign]').forEach((b) => { b.disabled = !conn; });
-  document.querySelectorAll('[data-jog]').forEach((b) => { b.disabled = !conn || brakesEngaged; });
+  document.querySelectorAll('[data-off],[data-on],[data-sign]').forEach((b) => { b.disabled = !conn; });
+  // a jog needs only its own motor on (Release brakes, or Release on the card); the firmware checks the side
+  const motorOn = (n) => { const r = motorLive[n]; return !!r && r.ok && (r.statusword & 0x6F) === 0x27; };
+  document.querySelectorAll('[data-jog]').forEach((b) => { b.disabled = !conn || !motorOn(+b.dataset.jog); });
   document.querySelectorAll('[data-ref]').forEach((b) => { const im = infoMotor(+b.dataset.ref); b.disabled = !conn || !im || im.sign === 0; });
   $('targetToLive').disabled = !conn;
   $('goAll').disabled = !conn || !!run || !!targetStatus.L || !!targetStatus.R || brakesEngaged;
@@ -739,7 +746,7 @@ const FLAGS_REQUEST = (1 << 4), FLAGS_REPLY_BIT = 0x01, FLAG_CORRELATION = 0x02;
 const MODULE_DISCOVERY = 0xFF, T_LIST_MODULES = 0x00;
 const MODULE = 8, PROTOCOL_VERSION = 6;
 const T = {GET_INFO: 0x10, GET_STATE: 0x11, STOP: 0x12, DISABLE_ALL: 0x13, DISABLE: 0x14, JOG: 0x15, MOVE_CORNER: 0x16, MOVE_MID: 0x17,
-  SET_STREAMING: 0x18, SET_TORQUE_LIMIT: 0x19, RESET_FAULT: 0x1A, CHECK_SIDE: 0x1B, SET_CORNER_SIGN: 0x1C, SET_CORNER_REF: 0x1D, ENGAGE_BRAKES: 0x1E, RELEASE_BRAKES: 0x1F, SET_SPEED: 0x20, MOVE_LEVEL: 0x21, SCAN: 0x22, WHEEL_SPIN: 0x23, WHEELS_OFF: 0x24, WHEEL_FORWARD: 0x25, DRIVE_MODE: 0x26, DRIVE_CMD: 0x27, OK: 0x81, ERROR: 0x82, INFO: 0x90, STATE: 0x91, TELEMETRY: 0x94, SCAN_RESULT: 0x95};
+  SET_STREAMING: 0x18, SET_TORQUE_LIMIT: 0x19, RESET_FAULT: 0x1A, CHECK_SIDE: 0x1B, SET_CORNER_SIGN: 0x1C, SET_CORNER_REF: 0x1D, ENGAGE_BRAKES: 0x1E, RELEASE_BRAKES: 0x1F, SET_SPEED: 0x20, MOVE_LEVEL: 0x21, SCAN: 0x22, WHEEL_SPIN: 0x23, WHEELS_OFF: 0x24, WHEEL_FORWARD: 0x25, DRIVE_MODE: 0x26, DRIVE_CMD: 0x27, RELEASE_ONE: 0x28, WAVE: 0x29, OK: 0x81, ERROR: 0x82, INFO: 0x90, STATE: 0x91, TELEMETRY: 0x94, SCAN_RESULT: 0x95};
 const REQ_NAME = {}; for (const [k, v] of Object.entries(T)) REQ_NAME[v] = k;
 const STREAM_PERIOD_MS = 200;
 
@@ -1587,6 +1594,8 @@ function onFrame(f) {
   try {
     if (f.type === T.TELEMETRY || f.type === T.STATE) onState(decodeState(f.payload));
     else if (f.type === T.INFO) onInfo(decodeInfo(f.payload));
+    else if (f.type === T.OK && f.payload[0] === T.WAVE) { const r = new Reader(f.payload); r.u8(); onWave(r.u32()); }
+    else if (f.type === T.ERROR && f.payload[0] === T.WAVE) { const r = new Reader(f.payload); r.u8(); r.u32(); wave.note = r.rest(); logLine('err', 'wave: ' + wave.note); hostStatus(true); }
     else if (f.type === T.OK) { const r = new Reader(f.payload); const req = r.u8(); logLine('ok', (REQ_NAME[req] || '0x' + req.toString(16)) + ' ok'); if (req === T.SET_TORQUE_LIMIT || req === T.SET_CORNER_SIGN || req === T.SET_CORNER_REF || req === T.RELEASE_BRAKES || req === T.SET_SPEED) send(T.GET_INFO); }
     else if (f.type === T.SCAN_RESULT) onScan(f.payload);
     else if (f.type === T.ERROR) { const r = new Reader(f.payload); const req = r.u8(); r.u32(); logLine('err', (REQ_NAME[req] || '0x' + req.toString(16)) + ': ' + r.rest()); cancelRun('the robot refused a command'); }
@@ -1674,6 +1683,7 @@ function poseNear(a, b) {
 function poseName() {
   const p = {corner: {...live.corner}, mid: {...live.mid}};
   if (poseNear(p, HOME)) return 'home';
+  if (poseNear(p, LOW)) return 'low';
   if (poseNear(p, presetPose('holo'))) return 'holonomic';
   if (poseNear(p, presetPose('fwd'))) return 'forward';
   return CORNERS.every((c) => live.corner[c.key] !== null) && MIDS.every((m) => live.mid[m.key]) ? 'other' : 'unknown';
@@ -1690,17 +1700,42 @@ function hostStatus(force) {
     torqueNm: info && info.torqueLimit ? pmToNm(info.torqueLimit) : null, torqueMaxNm: info ? pmToNm(info.torqueCeiling) : null,
     drive: d ? {mode: d.mode, state: d.state, source: d.source, holoWhy: d.holoWhy, fwdWhy: d.fwdWhy, lastStop: d.lastStop, vx: d.vx, vy: d.vy, wz: d.wz} : null,
     can: $('canInfo').textContent, warn: hostLastWarn,
+    wave: {state: wave.state, stage: wave.stage, done: wave.done, total: wave.total, note: wave.note},
   }}, '*');
 }
+// ---- the chair wave (firmware wave_runner.hpp): the board runs it; this page starts it, keeps
+// pinging while it runs (a silent console stops it after 1.5 s) and shows where it is ----
+const WAVE_STATE = ['idle', 'running', 'paused', 'stopped', 'done', 'refused'];
+const wave = {state: 'idle', stage: 0, done: 0, total: 0, note: ''};
+function onWave(v) {
+  const st = WAVE_STATE[v & 0xFF] || 'idle';
+  if (st !== wave.state) { logLine(st === 'stopped' || st === 'refused' ? 'err' : 'ok', 'wave: ' + st); if (st === 'running' || st === 'done') wave.note = ''; }
+  wave.state = st; wave.stage = (v >> 8) & 0xFF; wave.done = (v >> 16) & 0xFF; wave.total = (v >>> 24) & 0xFF;
+  hostStatus(true);
+}
+function waveSend(action, waves) { send(T.WAVE, new Uint8Array(waves ? [action, waves] : [action])); }
+setInterval(() => { if (transport && info) waveSend(2); }, 300);
 function hostCommand(c) {
   const a = c.args || {};
   switch (c.action) {
+    case 'wave': {
+      const act = {stop: 0, start: 1, continue: 3, home: 4, clear: 5}[a.do];
+      if (act === undefined) break;
+      wave.note = '';
+      logLine('tx', 'wave: ' + a.do);
+      waveSend(act, a.do === 'start' ? Math.max(1, Math.min(5, a.waves | 0 || 3)) : 0);
+      break;
+    }
     case 'release': if (brakesEngaged) { logLine('tx', 'release brakes (chair panel): every drive on, holding'); send(T.RELEASE_BRAKES); } break;
     case 'engage': logLine('tx', 'ENGAGE BRAKES (chair panel)'); send(T.ENGAGE_BRAKES); break;
+    // the chair panel's "both" buttons: base + seat drives in the same instant (payload 1)
+    case 'releaseAll': logLine('tx', 'release brakes, base + seat together (chair panel)'); send(T.RELEASE_BRAKES, new Uint8Array([1])); break;
+    case 'engageAll': logLine('tx', 'ENGAGE BRAKES, base + seat together (chair panel)'); send(T.ENGAGE_BRAKES, new Uint8Array([1])); break;
     case 'resetFault': logLine('tx', 'reset fault (chair panel)'); send(T.RESET_FAULT); break;
     case 'torque': $('torqueIn').value = a.nm; $('torqueBtn').click(); break;
     case 'pose':
       if (a.name === 'home') homeTargets(ALL6);
+      else if (a.name === 'low') { if (!LOW) { logLine('err', 'low (3 in): not reachable (geometry)'); break; } setTargets(LOW); }
       else { const pz = presetPose(a.name === 'holonomic' ? 'holo' : 'fwd'); if (!pz) { logLine('err', a.name + ': not allowed by the limits'); break; } setTargets(pz); }
       logLine('sys', a.name + ' (chair panel): Go all');
       goTo(ALL6);

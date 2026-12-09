@@ -522,6 +522,21 @@ std::unique_ptr<cli::Menu> make_seat_cli_menu(const std::string &name,
       "Set a pair's (or all pairs') current position as zero without alignment: zero "
       "<M1_Seat|M2_Seat|M3_Seat|all>");
   menu->Insert(
+      "zero_to",
+      [&controller](std::ostream &out, const std::string &pair_name, float deg) {
+        const auto pair = stem::pair_from_name(pair_name);
+        if (!pair) {
+          out << "Unknown pair '" << pair_name << "'. Use M1_Seat, M2_Seat or M3_Seat (m1 / m2 / m3).\n";
+          return;
+        }
+        out << (controller.zero_pair_to(*pair, deg)
+                    ? pair_name + " now reads " + std::to_string(deg) +
+                          " deg here (nothing moved). check_zero, then save_zero to keep it.\n"
+                    : std::string("zero_to failed (see the log).\n"));
+      },
+      "Re-zero a pair so its current position reads <deg>, nothing moves (e.g. after leveling the "
+      "seat by hand at HOME: zero_to M3_Seat 15.10): zero_to <M1_Seat|M2_Seat|M3_Seat> <deg>");
+  menu->Insert(
       "zero_align",
       [&controller](std::ostream &out, const std::string &pair_name) {
         const auto pair = stem::pair_from_name(pair_name);
@@ -1014,6 +1029,11 @@ void StemSeat::boot() {
       !m3_seat_pair_.configure_profile_position(profile_, false)) {
     logger_.error("Failed to configure profile-position mode on one or more pairs");
   }
+  // Brakes ENGAGED before the torque limit is written (2026-12-08): set_torque_limit, when it
+  // raises the limit with the brakes not marked engaged, re-aims every drive where it is - which
+  // switched each seat drive ON, one after another, and start_engaged() below then switched
+  // them off again: the seat brakes clicked off and on, in series, at every power-on.
+  controller.start_engaged();
   const uint16_t boot_permille = std::min(config_.boot_torque_permille, config_.max_torque_permille);
   if (controller.set_torque_limit(boot_permille) != StemController::Result::Ok) {
     logger_.error("Failed to write the boot torque limit ({} permille) to one or more motors",

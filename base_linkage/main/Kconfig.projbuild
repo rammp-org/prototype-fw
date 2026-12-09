@@ -34,11 +34,12 @@ menu "Base Linkage Configuration"
     config BASE_BOOT_TORQUE_PERMILLE
         int "Torque limit written at boot (per-thousand of rated)"
         range 0 3000
-        default 625
+        default 1125
         help
-            Written to every motor before any drive is enabled. 625 = 1.0 Nm at
-            the motor (2026-12-07, was 187 = 0.30 Nm): with the seat on top the
-            base needed about 1.0 Nm to move its linkages. Capped to
+            Written to every motor before any drive is enabled. 1125 = 1.8 Nm at
+            the motor (2026-12-08, Jon; was 625 = 1.0 Nm, before that 187): at
+            1.0 Nm the FL corner (108) twice did not finish the stand-up to 8 in.
+            Capped to
             BASE_MAX_TORQUE_PERMILLE.
 
     comment "Corner direction DEFAULTS: normally saved on the board from the console direction test / CLI sign"
@@ -81,25 +82,25 @@ menu "Base Linkage Configuration"
         int "Seat: maximum torque limit the console / CLI may set (per-thousand of rated)"
         depends on BASE_WITH_SEAT
         range 0 3000
-        default 850
+        default 938
         help
             The ceiling for the seat motors' torque limit; 1000 = the rated torque
-            (1.6 Nm on the PHU-25H-110). 850 = 1.36 Nm at the motor (2026-12-07, was
-            500 = 0.80 Nm): x100 through the harmonic = 136 N m at the output even at
-            100 % gear efficiency, so a motor can never push past its own 136 N m
-            brake. (The bench data measured about 85-93 N m at the output per Nm of
-            motor torque, so the real margin is larger.) STEM_V3 alone keeps its
+            (1.6 Nm on the PHU-25H-110). 938 = 1.5 Nm at the motor (2026-12-08, Jon;
+            was 850 = 1.36 Nm, 2026-12-07). x100 through the harmonic that is 150 N m
+            at the output in theory, 128-140 N m with the bench's measured 85-93 N m
+            per Nm: about the 136 N m brake, no longer safely under it (850 was, even
+            at 100 % gear efficiency). STEM_V3 alone keeps its
             own STEM_MAX_TORQUE_PERMILLE (500).
 
     config SEAT_BOOT_TORQUE_PERMILLE
         int "Seat: torque limit written at boot (per-thousand of rated)"
         depends on BASE_WITH_SEAT
         range 0 3000
-        default 625
+        default 938
         help
-            Written to every seat motor before the drives are enabled. 625 = 1.0 Nm
-            at the motor (2026-12-07, was 300 = 0.48 Nm): the seat moved with 0.8 Nm
-            on the chair, just. Capped to SEAT_MAX_TORQUE_PERMILLE.
+            Written to every seat motor before the drives are enabled. 938 = 1.5 Nm
+            at the motor (2026-12-08, Jon; was 625 = 1.0 Nm, before that 300).
+            Capped to SEAT_MAX_TORQUE_PERMILLE.
 
     config SEAT_VELOCITY_STREAMING
         bool "Seat: build the optional velocity streaming for pose moves (off by default)"

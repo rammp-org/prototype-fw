@@ -30,6 +30,14 @@ inline SeatRunner::Hooks stem_seat_hooks(stem::StemSeat &seat, std::function<voi
     const auto r = seat.swivel().move_to(deg, 0.0f);
     return r == stem::SeatSwivel::Result::Ok ? std::string() : std::string(stem::SeatSwivel::to_string(r));
   };
+  h.zero_swivel = [&seat]() -> std::string {
+    const auto r = seat.swivel().set_zero_here();
+    return r == stem::SeatSwivel::Result::Ok ? std::string() : std::string(stem::SeatSwivel::to_string(r));
+  };
+  h.jog_swivel = [&seat](float deg) -> std::string {
+    const auto r = seat.swivel().jog(deg, 0.0f);
+    return r == stem::SeatSwivel::Result::Ok ? std::string() : std::string(stem::SeatSwivel::to_string(r));
+  };
   h.stop = std::move(stop_seat);
   h.point_moving = [&seat] { return seat.controller().moving(); };
   h.swivel_moving = [&seat] { return seat.swivel().snapshot().moving; };
